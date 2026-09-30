@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI Attendance — Simple, secure attendance management</title>
-  <meta name="description" content="Production-ready real-time AI face recognition attendance system and executive dashboard.">
+  <title>Attendance Management System</title>
+  <meta name="description" content="Fast, reliable attendance tracking and roster management.">
   
   <!-- Favicon / Brand Icon -->
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2306b6d4'><path d='M12 2a5 5 0 0 1 5 5v2a5 5 0 0 1-10 0V7a5 5 0 0 1 5-5z'/><path d='M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'/></svg>">
@@ -17,10 +17,10 @@
 
 <div class="auth-gate" id="authGate" aria-labelledby="authTitle">
   <div class="auth-card">
-    <div class="auth-mark" aria-hidden="true">✓</div>
-    <p class="auth-eyebrow">AI ATTENDANCE</p>
-    <h1 id="authTitle">Sign in to continue</h1>
-    <p class="auth-copy" id="authCopy">Use your organization account to manage attendance securely.</p>
+    <div class="auth-mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg></div>
+    <p class="auth-eyebrow">ATTENDANCE SYSTEM</p>
+    <h1 id="authTitle">Sign In</h1>
+    <p class="auth-copy" id="authCopy">Enter your credentials to access the attendance dashboard.</p>
     <form id="authForm" class="auth-form">
       <label for="authEmail">Email address</label>
       <input id="authEmail" type="email" autocomplete="email" required placeholder="you@company.com">
@@ -50,10 +50,8 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">AI ATTENDANCE</div>
-        <div class="brand-subtitle">
-          <span class="pulse-dot"></span> Attendance made simple
-        </div>
+        <div class="brand-title">Attendance</div>
+        <div class="brand-subtitle">Workplace Portal</div>
       </div>
     </div>
 
@@ -121,7 +119,7 @@
     <header class="top-navbar">
       <div class="header-left">
         <button class="mobile-menu-btn" id="btnMobileMenu" aria-label="Toggle Menu">☰</button>
-        <h1 class="page-headline" id="pageTitle">AI Scanner Kiosk</h1>
+        <h1 class="page-headline" id="pageTitle">Scanner Kiosk</h1>
       </div>
 
       <div class="header-right">
@@ -160,7 +158,7 @@
            =================================================================== -->
       <section class="view-section active-view" id="viewDashboard">
         <div class="welcome-panel">
-          <div><p class="eyebrow">Today&apos;s overview</p><h2>Good morning, your attendance is on track.</h2><p>Monitor check-ins, find patterns, and take action from one calm workspace.</p></div>
+          <div><p class="eyebrow">Overview</p><h2>Dashboard Overview</h2><p>Live attendance summary, daily metrics, and team activity.</p></div>
           <button class="btn btn-primary" data-view-jump="scanner">Open scanner</button>
         </div>
         <div class="dashboard-kpis">
@@ -187,14 +185,12 @@
               <div class="hud-title-group">
                 <span class="card-title">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-                  Live AI Facial Scanner
+                  Live Face Scanner
                 </span>
               </div>
               <div style="display: flex; gap: 8px; align-items: center;">
-                <span class="hud-badge success" id="cameraStatusBadge">
-                  <span class="pulse-dot"></span> CAMERA ACTIVE
-                </span>
-                <span class="hud-badge" id="fpsBadge">60 FPS</span>
+                <span class="status-tag success" id="cameraStatusBadge"><span class="status-dot"></span> Ready</span>
+                <span class="status-tag neutral" id="fpsBadge">60 FPS</span>
               </div>
             </div>
 
@@ -204,7 +200,7 @@
               <canvas id="detectionCanvas"></canvas>
               
               <!-- Animated Scanning Overlays -->
-              <div class="scan-line" id="scanLaser"></div>
+              <div class="scan-line" id="scanLaser" style="display:none;"></div>
               <div class="reticle reticle-tl"></div>
               <div class="reticle reticle-tr"></div>
               <div class="reticle reticle-bl"></div>
@@ -212,7 +208,7 @@
 
               <!-- Face Target Reticle Box -->
               <div class="face-target-box" id="faceTargetBox">
-                <div class="face-target-label" id="faceTargetLabel">SCANNING...</div>
+                <div class="face-target-label" id="faceTargetLabel">Position face inside frame</div>
               </div>
             </div>
 
@@ -246,8 +242,8 @@
               <img id="recogAvatar" class="recognition-avatar" src="/api/persons/photo/elonmusk.jpg" alt="Person" onerror="this.src='https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150'">
               <div class="recognition-details">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
-                  <span style="font-size: 0.72rem; color: var(--accent-cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">IDENTIFIED PERSON</span>
-                  <span class="confidence-tag" id="recogConfidence">99.4% MATCH</span>
+                  <span style="font-size: 0.72rem; color: var(--accent-cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Identified</span>
+                  <span class="confidence-tag" id="recogConfidence">Verified</span>
                 </div>
                 <div class="recognition-name" id="recogName">Elon Musk</div>
                 <div class="recognition-dept" id="recogRole">Chief Executive Officer • Executive</div>
@@ -350,8 +346,8 @@
         
         <div class="roster-header-bar">
           <div>
-            <h2 style="font-family: var(--font-display); font-size: 1.4rem; font-weight: 800;">Registered Personnel & Faces</h2>
-            <p style="color: var(--text-muted); font-size: 0.88rem;">Manage enrolled face embeddings, departments, and employee access records.</p>
+            <h2 style="font-family: var(--font-display); font-size: 1.4rem; font-weight: 800;">Registered Personnel</h2>
+            <p style="color: var(--text-muted); font-size: 0.88rem;">Manage enrolled members, departments, and facial recognition profiles.</p>
           </div>
 
           <button class="btn btn-primary" id="btnOpenEnrollModal">
@@ -439,7 +435,7 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="8" y1="12" x2="8" y2="16"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="16" y1="10" x2="16" y2="16"/></svg>
                 Today's Hourly Arrival Traffic
               </span>
-              <span class="hud-badge">24H TIMELINE</span>
+              <span class="hud-badge">Today</span>
             </div>
             <div class="chart-wrapper" id="hourlyChartContainer">
               <!-- Rendered via SVG -->
@@ -468,7 +464,7 @@
            =================================================================== -->
       <section class="view-section" id="viewReports">
         <div class="welcome-panel compact"><div><p class="eyebrow">Exports</p><h2>Attendance reports</h2><p>Download the records you need for payroll, compliance, or team updates.</p></div><button class="btn btn-primary" id="btnExportReport">Export CSV</button></div>
-        <div class="chart-card report-card"><div class="section-heading"><div><h3>Report preview</h3><p id="reportSummary">Preparing the latest attendance records.</p></div><span class="hud-badge success">READY</span></div><div id="reportPreview" class="report-preview"></div></div>
+        <div class="chart-card report-card"><div class="section-heading"><div><h3>Report preview</h3><p id="reportSummary">Preparing the latest attendance records.</p></div><span class="hud-badge success">Ready</span></div><div id="reportPreview" class="report-preview"></div></div>
       </section>
 
       <!-- ===================================================================
@@ -479,7 +475,7 @@
         <div class="settings-container">
           <div class="settings-card">
             <h2 style="font-family: var(--font-display); font-size: 1.3rem; font-weight: 800; border-bottom: 1px solid var(--border-subtle); padding-bottom: 12px;">
-              Attendance Rules & AI Configuration
+              System Settings & Rules
             </h2>
 
             <div class="settings-group">
@@ -510,8 +506,8 @@
 
             <div class="toggle-switch-group">
               <div>
-                <div class="settings-label">Audio Chimes & Sound FX</div>
-                <div class="settings-desc">Play futuristic audio feedback when a face is detected and marked.</div>
+                <div class="settings-label">Audio Confirmation</div>
+                <div class="settings-desc">Play a subtle chime when attendance is recorded.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="settingAudioSound" checked>

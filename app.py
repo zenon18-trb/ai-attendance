@@ -500,6 +500,19 @@ except Exception as e:
     print(f"Notice: OpenCV / NumPy unavailable in this environment ({e}). Manual check-in remains available.")
     HAS_CV2 = False
 
+# Lightweight ONNX face engine (works on Vercel / serverless; no dlib needed)
+HAS_FACE_ENGINE = False
+try:
+    import face_engine
+    HAS_FACE_ENGINE = face_engine.engine_available()
+    if not HAS_FACE_ENGINE:
+        print("Notice: ONNX face engine models or onnxruntime missing; check ./models and requirements.txt.")
+except Exception as e:
+    print(f"Notice: ONNX face engine unavailable ({e}).")
+
+FACE_MIN_SIMILARITY = float(os.environ.get("FACE_MIN_SIMILARITY", "0.40"))
+_engine_embedding_cache: Dict[str, Any] = {}  # image_path -> embedding (kept while the function instance is warm)
+
 # High-Performance In-Memory 128D Face Encodings Cache (Name -> np.ndarray)
 known_face_encodings_cache: Dict[str, Any] = {}
 
@@ -556,12 +569,12 @@ async def supabase_config():
 @app.get("/health")
 async def health_check():
     """System Diagnostic and Production Health Check Endpoint"""
-    engine_name = "face_recognition (dlib 128D ResNet)" if HAS_FACE_RECOGNITION else ("opencv-vision" if HAS_CV2 else "resilient-fallback")
+    engine_name = "onnx (SCRFD + ArcFace MobileFaceNet)" if HAS_FACE_ENGINE else ("face_recognition (dlib 128D ResNet)" if HAS_FACE_RECOGNITION else ("opencv-vision" if HAS_CV2 else "resilient-fallback"))
     return {
         "status": "healthy",
         "timestamp": datetime.now().isoformat(),
         "engine": engine_name,
-        "deepFaceRecognitionAvailable": HAS_FACE_RECOGNITION,
+        "deepFaceRecognitionAvailable": HAS_FACE_ENGINE or HAS_FACE_RECOGNITION,
         "openCVAvailable": HAS_CV2,
         "cachedFaceEmbeddings": len(known_face_encodings_cache),
         "totalEnrolledStaff": len(load_persons()),
@@ -728,11 +741,64 @@ async def mark_attendance(req: MarkAttendanceRequest, request: Request):
         "message": f"Welcome {new_record['displayName']}! Attendance marked as {status} at {t_str}."
     }
 
+def _person_embedding(path: str):
+    """Embedding of an enrolled person's stored photo (cached per warm instance)."""
+    if path in _engine_embedding_cache:
+        return _engine_embedding_cache[path]
+    image_bytes = download_face_image(path)
+    rgb = np.array(Image.open(io.BytesIO(image_bytes)).convert("RGB"))
+    found = face_engine.detect_faces(rgb)
+    emb = None
+    if found:
+        # Use the largest face in the enrollment photo.
+        best = max(found, key=lambda d: (d[0][2] - d[0][0]) * (d[0][3] - d[0][1]))
+        emb = face_engine.embed_face(rgb, best[2])
+    _engine_embedding_cache[path] = emb
+    return emb
+
+def _engine_match(frame_rgb, organization_id: str) -> Dict[str, Any]:
+    """Blocking: find the closest enrolled person to the largest face in the frame."""
+    found = face_engine.detect_faces(frame_rgb)
+    if not found:
+        return {"matched": False, "message": "No face detected. Face the camera in good light."}
+    best = max(found, key=lambda d: (d[0][2] - d[0][0]) * (d[0][3] - d[0][1]))
+    probe = face_engine.embed_face(frame_rgb, best[2])
+    candidates = []
+    for person in supabase_list_people(organization_id):
+        path = person.get("image_path")
+        if not path or not path.startswith(organization_id + "/"):
+            continue
+        emb = _person_embedding(path)
+        if emb is not None:
+            candidates.append((face_engine.similarity(probe, emb), person["name"]))
+    if not candidates:
+        return {"matched": False, "message": "No enrolled staff with a usable face photo. Enroll someone first."}
+    score, name = max(candidates)
+    if score < FACE_MIN_SIMILARITY:
+        return {"matched": False, "message": "Face not recognized in your staff directory."}
+    return {"matched": True, "name": name, "confidence": round(score * 100, 1)}
+
 @app.post("/api/recognize_frame")
 async def recognize_camera_frame(req: FrameRecognizeRequest, request: Request):
     if not req.frameBase64 or not req.frameBase64.startswith("data:image"):
         raise HTTPException(status_code=400, detail="Invalid frame")
     
+    if HAS_FACE_ENGINE:
+        try:
+            frame_bytes = base64.b64decode(req.frameBase64.split(",", 1)[1], validate=True)
+            frame_rgb = np.array(Image.open(io.BytesIO(frame_bytes)).convert("RGB"))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Provide a valid image") from exc
+        organization_id = request.state.organization_id
+        outcome = await asyncio.to_thread(_engine_match, frame_rgb, organization_id)
+        if outcome.get("matched") is not True:
+            return outcome
+        name, confidence = outcome["name"], outcome["confidence"]
+        result = await mark_attendance(MarkAttendanceRequest(name=name, confidence=confidence), request)
+        if isinstance(result, JSONResponse):
+            return {"matched": True, "name": name, "confidence": confidence, **json.loads(result.body)}
+        return {"matched": True, "name": name, "confidence": confidence, **result}
+
     if not HAS_FACE_RECOGNITION:
         raise HTTPException(status_code=503, detail="Face recognition is unavailable. Use manual check-in.")
     try:

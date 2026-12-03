@@ -387,8 +387,9 @@ async function triggerSimulatedScan() {
   const video = document.getElementById('webcamVideo');
   if (video && video.videoWidth > 0) {
     const snapCanvas = document.createElement('canvas');
-    snapCanvas.width = 400;
-    snapCanvas.height = 300;
+    // Keep the camera's real aspect ratio (a fixed 400x300 stretches 16:9 cameras and hurts matching).
+    snapCanvas.width = 640;
+    snapCanvas.height = Math.round(640 * video.videoHeight / video.videoWidth);
     const ctx = snapCanvas.getContext('2d');
     ctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
     snapshotBase64 = snapCanvas.toDataURL('image/jpeg', 0.85);
@@ -430,6 +431,9 @@ async function triggerSimulatedScan() {
       }
     } catch (e) {
       console.error('Real recognition error:', e);
+      // The fetch wrapper already showed the server's error toast; don't fall through to a misleading message.
+      if (targetLabel) targetLabel.textContent = 'SCAN FAILED';
+      return;
     }
   }
 

@@ -21,3 +21,6 @@ Thumbs.db
 
 # Temporary snapshots and logs
 *.log
+
+node_modules/
+test-results/

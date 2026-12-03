@@ -14,6 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
+<a class="skip-link" href="#mainContent">Skip to content</a>
 
 <div class="auth-gate" id="authGate" aria-labelledby="authTitle">
   <div class="auth-card">
@@ -37,7 +38,7 @@
   </div>
 </div>
 
-<div class="app-container" id="appShell">
+<div class="app-container" id="appShell" hidden>
   
   <!-- Sidebar Navigation -->
   <aside class="sidebar" id="appSidebar">
@@ -58,26 +59,26 @@
     <nav class="sidebar-nav">
       <div class="nav-section-title">Overview</div>
 
-      <a class="nav-item active" data-view="dashboard" id="navDashboard">
+      <a href="#dashboard" class="nav-item active" data-view="dashboard" id="navDashboard">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         <span>Dashboard</span>
       </a>
 
       <div class="nav-section-title">Operations</div>
       
-      <a class="nav-item" data-view="scanner" id="navScanner">
+      <a href="#scanner" class="nav-item" data-view="scanner" id="navScanner">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
         <span>Attendance Scanner</span>
         <span class="nav-badge" id="badgeLive">LIVE</span>
       </a>
 
-      <a class="nav-item" data-view="logs" id="navLogs">
+      <a href="#logs" class="nav-item" data-view="logs" id="navLogs">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
         <span>Attendance Records</span>
         <span class="nav-badge" id="badgeLogCount">0</span>
       </a>
 
-      <a class="nav-item" data-view="roster" id="navRoster">
+      <a href="#roster" class="nav-item" data-view="roster" id="navRoster">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span>People</span>
         <span class="nav-badge" id="badgePersonCount">0</span>
@@ -85,17 +86,17 @@
 
       <div class="nav-section-title">Intelligence</div>
 
-      <a class="nav-item" data-view="analytics" id="navAnalytics">
+      <a href="#analytics" class="nav-item" data-view="analytics" id="navAnalytics">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         <span>Analytics</span>
       </a>
 
-      <a class="nav-item" data-view="reports" id="navReports">
+      <a href="#reports" class="nav-item" data-view="reports" id="navReports">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
         <span>Reports</span>
       </a>
 
-      <a class="nav-item" data-view="settings" id="navSettings">
+      <a href="#settings" class="nav-item" data-view="settings" id="navSettings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>Settings</span>
       </a>
@@ -104,8 +105,8 @@
     <div class="sidebar-footer">
       <div class="system-status-card">
         <div class="status-info">
-          <span class="status-label">AI Engine Status</span>
-          <span class="status-val" id="engineStatusTxt">ONLINE (v2.0)</span>
+          <span class="status-label">Workspace sync</span>
+          <span class="status-val" id="engineStatusTxt">Connecting…</span>
         </div>
         <span class="pulse-dot"></span>
       </div>
@@ -113,16 +114,16 @@
   </aside>
 
   <!-- Main Content Wrapper -->
-  <div class="main-wrapper">
+  <div class="main-wrapper main-content">
     
     <!-- Top Sticky Navbar -->
-    <header class="top-navbar">
+    <header class="top-navbar page-header">
       <div class="header-left">
-        <button class="mobile-menu-btn" id="btnMobileMenu" aria-label="Toggle Menu">☰</button>
-        <h1 class="page-headline" id="pageTitle">Scanner Kiosk</h1>
+        <button class="mobile-menu-btn mobile-toggle" aria-controls="appSidebar" aria-expanded="false" id="btnMobileMenu" aria-label="Toggle Menu">☰</button>
+        <h1 class="page-headline" id="pageTitle">Dashboard</h1>
       </div>
 
-      <div class="header-right">
+      <div class="header-right header-actions">
         <!-- Live Clock -->
         <div class="live-clock">
           <span class="clock-dot"></span>
@@ -132,33 +133,33 @@
         </div>
 
         <!-- Manual Check-In Button -->
-        <button class="btn btn-secondary btn-sm" id="btnOpenManualCheckin">
+        <button class="btn btn-secondary btn-sm" id="btnOpenManualCheckin" aria-label="Manual check-in">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
           <span>Manual Check-In</span>
         </button>
 
         <!-- Kiosk Fullscreen Trigger -->
-        <button class="icon-btn" id="btnToggleFullscreen" title="Toggle Kiosk Fullscreen">
+        <button class="icon-btn" id="btnToggleFullscreen" aria-label="Toggle fullscreen" title="Toggle Kiosk Fullscreen">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
         </button>
 
         <!-- Theme Toggle Switch -->
         <button class="icon-btn" id="btnSignOut" title="Sign out" aria-label="Sign out">↪</button>
-        <button class="icon-btn" id="btnToggleTheme" title="Toggle Dark/Light Mode">
+        <button class="icon-btn" id="btnToggleTheme" aria-label="Toggle color theme" title="Toggle Dark/Light Mode">
           <svg id="themeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
         </button>
       </div>
     </header>
 
     <!-- Content Sections -->
-    <main class="content-container">
+    <main class="content-container content-area" id="mainContent">
 
       <!-- ===================================================================
            VIEW 0: DASHBOARD
            =================================================================== -->
       <section class="view-section active-view" id="viewDashboard">
         <div class="welcome-panel">
-          <div><p class="eyebrow">Overview</p><h2>Dashboard Overview</h2><p>Live attendance summary, daily metrics, and team activity.</p></div>
+          <div><p class="eyebrow">Overview</p><h2>Your team, at a glance</h2><p>A clear view of who’s here and what needs your attention today.</p></div>
           <button class="btn btn-primary" data-view-jump="scanner">Open scanner</button>
         </div>
         <div class="dashboard-kpis">
@@ -189,13 +190,14 @@
                 </span>
               </div>
               <div style="display: flex; gap: 8px; align-items: center;">
-                <span class="status-tag success" id="cameraStatusBadge"><span class="status-dot"></span> Ready</span>
-                <span class="status-tag neutral" id="fpsBadge">60 FPS</span>
+                <span class="status-tag success" id="cameraStatusBadge" aria-live="polite"><span class="status-dot"></span> Camera off</span>
+                <span class="status-tag neutral">Scan on demand</span>
               </div>
             </div>
 
             <!-- Video & Canvas Viewport -->
             <div class="camera-feed-container" id="cameraViewport">
+              <div id="cameraEmpty" class="camera-empty"><span class="camera-symbol" aria-hidden="true">◎</span><h3>Ready when you are</h3><p>Start your camera, then scan one person at a time.<br>You can also record attendance manually.</p><button id="btnStartCamera" class="btn btn-primary">Start camera</button></div>
               <video id="webcamVideo" autoplay playsinline muted></video>
               <canvas id="detectionCanvas"></canvas>
               
@@ -222,11 +224,12 @@
               </div>
 
               <div style="display: flex; gap: 10px;">
+                <button class="btn btn-secondary btn-sm" id="btnStopCamera" disabled>Stop camera</button>
                 <button class="btn btn-secondary btn-sm" id="btnFlipCamera">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                   Mirror Feed
                 </button>
-                <button class="btn btn-primary btn-sm" id="btnTestScan">
+                <button class="btn btn-primary btn-sm" id="btnTestScan" disabled>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
                   Scan Face Now
                 </button>
@@ -239,17 +242,17 @@
             
             <!-- Highlight Box: Last Recognized Face -->
             <div class="recognition-status-box" id="recognitionBox">
-              <img id="recogAvatar" class="recognition-avatar" src="/api/persons/photo/elonmusk.jpg" alt="Person" onerror="this.src='https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150'">
+              <img id="recogAvatar" class="recognition-avatar" src="/static/avatar.svg" alt="">
               <div class="recognition-details">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
-                  <span style="font-size: 0.72rem; color: var(--accent-cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Identified</span>
-                  <span class="confidence-tag" id="recogConfidence">Verified</span>
+                  <span style="font-size: 0.72rem; color: var(--accent-cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Latest recognition</span>
+                  <span class="confidence-tag" id="recogConfidence">Waiting</span>
                 </div>
-                <div class="recognition-name" id="recogName">Elon Musk</div>
-                <div class="recognition-dept" id="recogRole">Chief Executive Officer • Executive</div>
+                <div class="recognition-name" id="recogName">No scans yet</div>
+                <div class="recognition-dept" id="recogRole">Recognized people will appear here.</div>
                 <div class="recognition-meta">
-                  <span class="status-pill ontime" id="recogStatus">On Time</span>
-                  <span style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);" id="recogTime">08:42:15 AM</span>
+                  <span class="status-pill ontime" id="recogStatus">Ready</span>
+                  <span style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);" id="recogTime">—</span>
                 </div>
               </div>
             </div>
@@ -263,7 +266,7 @@
               <span class="hud-badge success" id="todayPresentBadge">0 Present</span>
             </div>
 
-            <div class="mini-stream-list" id="miniStreamList">
+            <div class="mini-stream-list" id="miniStreamList" tabindex="0" role="region" aria-label="Recent check-ins">
               <!-- Rendered dynamically -->
             </div>
           </div>
@@ -280,13 +283,13 @@
         <div class="table-filter-bar">
           <div class="search-group">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="logSearchInput" class="search-input" placeholder="Search by name, employee ID, role...">
+            <input type="text" id="logSearchInput" aria-label="Search attendance records" class="search-input" placeholder="Search by name, employee ID, role...">
           </div>
 
           <div class="filter-controls">
-            <input type="date" id="logDateFilter" class="control-select">
+            <input type="date" id="logDateFilter" aria-label="Filter by date" class="control-select">
             
-            <select id="logDeptFilter" class="control-select">
+            <select id="logDeptFilter" aria-label="Filter by department" class="control-select">
               <option value="All">All Departments</option>
               <option value="Executive">Executive</option>
               <option value="Engineering">Engineering</option>
@@ -295,7 +298,7 @@
               <option value="Data Science">Data Science</option>
             </select>
 
-            <select id="logStatusFilter" class="control-select">
+            <select id="logStatusFilter" aria-label="Filter by status" class="control-select">
               <option value="All">All Statuses</option>
               <option value="On Time">On Time</option>
               <option value="Late">Late</option>
@@ -310,7 +313,7 @@
 
         <!-- Attendance Logs Table -->
         <div class="data-table-container">
-          <table class="custom-table" id="attendanceTable">
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Attendance records, scroll for more columns"><table class="custom-table" id="attendanceTable">
             <thead>
               <tr>
                 <th>Personnel</th>
@@ -326,7 +329,7 @@
             <tbody id="attendanceTableBody">
               <!-- Rendered dynamically -->
             </tbody>
-          </table>
+          </table></div>
 
           <div class="table-pagination">
             <span style="font-size: 0.85rem; color: var(--text-muted);" id="tableCountSummary">Showing 0 records</span>
@@ -479,29 +482,29 @@
             </h2>
 
             <div class="settings-group">
-              <label class="settings-label">Organization / Office Name</label>
-              <p class="settings-desc">Title displayed on kiosk banners and exported attendance reports.</p>
-              <input type="text" id="settingOrgName" class="settings-input" value="Aegis AI Enterprise">
+              <label class="settings-label" for="settingOrgName">Organization / Office Name</label>
+              <p class="settings-desc">The name of your attendance workspace.</p>
+              <input type="text" id="settingOrgName" required maxlength="120" class="settings-input" value="Aegis AI Enterprise">
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
               <div class="settings-group">
-                <label class="settings-label">Official Start Time (24H)</label>
+                <label class="settings-label" for="settingStartTime">Official Start Time (24H)</label>
                 <p class="settings-desc">Arrivals after this time (plus grace period) are marked Late.</p>
-                <input type="time" id="settingStartTime" class="settings-input" value="09:00">
+                <input type="time" id="settingStartTime" required class="settings-input" value="09:00">
               </div>
 
               <div class="settings-group">
-                <label class="settings-label">Late Grace Period (Minutes)</label>
+                <label class="settings-label" for="settingGracePeriod">Late Grace Period (Minutes)</label>
                 <p class="settings-desc">Allowed minutes of leeway before tagging as Late.</p>
                 <input type="number" id="settingGracePeriod" class="settings-input" value="15" min="0" max="60">
               </div>
             </div>
 
             <div class="settings-group">
-              <label class="settings-label">Duplicate Check-In Cooldown (Seconds)</label>
+              <label class="settings-label" for="settingCooldown">Duplicate Check-In Cooldown (Seconds)</label>
               <p class="settings-desc">Prevents marking the same face repeatedly within this timeframe (e.g. 300s = 5 mins).</p>
-              <input type="number" id="settingCooldown" class="settings-input" value="300" min="10" max="3600">
+              <input type="number" id="settingCooldown" class="settings-input" value="300" min="0" max="86400">
             </div>
 
             <div class="toggle-switch-group">
@@ -510,7 +513,7 @@
                 <div class="settings-desc">Play a subtle chime when attendance is recorded.</div>
               </div>
               <label class="switch">
-                <input type="checkbox" id="settingAudioSound" checked>
+                <input type="checkbox" id="settingAudioSound" aria-label="Audio confirmation" checked>
                 <span class="slider"></span>
               </label>
             </div>
@@ -521,7 +524,7 @@
                 <div class="settings-desc">Use Web Speech synthesis to voice greeting ("Welcome, [Name]!").</div>
               </div>
               <label class="switch">
-                <input type="checkbox" id="settingSpeechVoice" checked>
+                <input type="checkbox" id="settingSpeechVoice" aria-label="Voice greeting" checked>
                 <span class="slider"></span>
               </label>
             </div>
@@ -544,11 +547,11 @@
 <!-- =======================================================================
      MODAL: ENROLL NEW PERSON
      ======================================================================= -->
-<div class="modal-backdrop" id="modalEnroll">
+<div class="modal-backdrop" id="modalEnroll" role="dialog" aria-modal="true" aria-label="Enroll a person">
   <div class="modal-box">
     <div class="modal-header">
       <h3 class="modal-title">Enroll New Staff Member</h3>
-      <button class="icon-btn" id="btnCloseEnroll" style="width: 32px; height: 32px;">✕</button>
+      <button class="icon-btn" id="btnCloseEnroll" aria-label="Close enrollment" style="width: 32px; height: 32px;">✕</button>
     </div>
 
     <div class="modal-body">
@@ -572,18 +575,18 @@
 
       <!-- File Upload Area -->
       <div id="enrollUploadArea" style="display: none; flex-direction: column; gap: 10px;">
-        <input type="file" id="enrollFileInput" accept="image/*" class="settings-input">
+        <input type="file" id="enrollFileInput" aria-label="Choose enrollment photo" accept="image/*" class="settings-input">
       </div>
 
       <!-- Person Form Fields -->
       <div class="settings-group">
-        <label class="settings-label">Full Name *</label>
-        <input type="text" id="enrollName" class="settings-input" placeholder="e.g. Elon Musk or Sarah Chen" required>
+        <label class="settings-label" for="enrollName">Full Name *</label>
+        <input type="text" id="enrollName" maxlength="120" class="settings-input" placeholder="e.g. Elon Musk or Sarah Chen" required>
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
         <div class="settings-group">
-          <label class="settings-label">Department</label>
+          <label class="settings-label" for="enrollDept">Department</label>
           <select id="enrollDept" class="control-select settings-input">
             <option value="Engineering">Engineering</option>
             <option value="Executive">Executive</option>
@@ -596,7 +599,7 @@
         </div>
 
         <div class="settings-group">
-          <label class="settings-label">Role Title</label>
+          <label class="settings-label" for="enrollRole">Role Title</label>
           <input type="text" id="enrollRole" class="settings-input" placeholder="e.g. Lead Engineer">
         </div>
       </div>
@@ -612,16 +615,16 @@
 <!-- =======================================================================
      MODAL: MANUAL ATTENDANCE CHECK-IN
      ======================================================================= -->
-<div class="modal-backdrop" id="modalManualCheckin">
+<div class="modal-backdrop" id="modalManualCheckin" role="dialog" aria-modal="true" aria-label="Manual check-in">
   <div class="modal-box">
     <div class="modal-header">
       <h3 class="modal-title">Manual Attendance Check-In</h3>
-      <button class="icon-btn" id="btnCloseManual" style="width: 32px; height: 32px;">✕</button>
+      <button class="icon-btn" id="btnCloseManual" aria-label="Close manual check-in" style="width: 32px; height: 32px;">✕</button>
     </div>
 
     <div class="modal-body">
       <div class="settings-group">
-        <label class="settings-label">Select Staff Member</label>
+        <label class="settings-label" for="manualPersonSelect">Select Staff Member</label>
         <select id="manualPersonSelect" class="control-select settings-input">
           <!-- Dynamic options -->
         </select>
@@ -629,13 +632,13 @@
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
         <div class="settings-group">
-          <label class="settings-label">Check-In Time</label>
-          <input type="time" id="manualTime" class="settings-input">
+          <label class="settings-label" for="manualTime">Current time (recorded on submit)</label>
+          <input type="time" id="manualTime" readonly class="settings-input">
         </div>
 
         <div class="settings-group">
-          <label class="settings-label">Date</label>
-          <input type="date" id="manualDate" class="settings-input">
+          <label class="settings-label" for="manualDate">Date</label>
+          <input type="date" id="manualDate" readonly class="settings-input">
         </div>
       </div>
     </div>
@@ -648,7 +651,7 @@
 </div>
 
 <!-- Toast Notifications Container -->
-<div class="toast-container" id="toastContainer"></div>
+<div class="toast-container" id="toastContainer" role="status" aria-live="polite"></div>
 
 <!-- JavaScript Logic -->
 <script src="/static/js/app.js"></script>

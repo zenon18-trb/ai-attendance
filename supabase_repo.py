@@ -12,6 +12,19 @@ class SupabaseRepositoryError(RuntimeError):
     pass
 
 
+def _log_failure(action: str, error: Exception) -> None:
+    """Print the real Supabase failure to the server logs (never includes keys)."""
+    import sys
+    status = getattr(error, "code", "")
+    body = ""
+    if isinstance(error, HTTPError):
+        try:
+            body = error.read().decode("utf-8", "replace")[:500]
+        except Exception:
+            body = ""
+    print(f"[supabase] {action} failed: {type(error).__name__} status={status} reason={getattr(error, 'reason', error)} body={body}", file=sys.stderr, flush=True)
+
+
 def _request(path: str, method: str = "GET", payload: Optional[Any] = None, user_token: Optional[str] = None) -> Any:
     if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
         raise SupabaseRepositoryError("Supabase server credentials are not configured")
@@ -28,6 +41,7 @@ def _request(path: str, method: str = "GET", payload: Optional[Any] = None, user
             raw = response.read()
             return __import__("json").loads(raw) if raw else None
     except (HTTPError, URLError, TimeoutError) as error:
+        _log_failure(f"{method} {path.split('?')[0]}", error)
         raise SupabaseRepositoryError("Supabase request failed") from error
 
 
@@ -68,6 +82,7 @@ def upload_face_image(organization_id: str, filename: str, image_bytes: bytes, c
         with urlopen(request, timeout=20):
             return path
     except (HTTPError, URLError, TimeoutError) as error:
+        _log_failure("storage upload face-images", error)
         raise SupabaseRepositoryError("Face image upload failed") from error
 
 
@@ -85,6 +100,7 @@ def create_signed_image_url(path: str, expires_in: int = 3600) -> str:
             result = __import__("json").loads(response.read())
             return f"{SUPABASE_URL}/storage/v1{result.get('signedURL', '')}"
     except (HTTPError, URLError, TimeoutError) as error:
+        _log_failure("storage sign face-images", error)
         raise SupabaseRepositoryError("Face image URL generation failed") from error
 
 
@@ -137,4 +153,5 @@ def download_face_image(path: str) -> bytes:
         with urlopen(request, timeout=15) as response:
             return response.read()
     except (HTTPError, URLError, TimeoutError) as exc:
+        _log_failure("storage download face-images", exc)
         raise SupabaseRepositoryError("Face image download failed") from exc

@@ -1,6 +1,7 @@
 import os
 from typing import Any, Dict, List, Optional
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
@@ -20,15 +21,14 @@ def _request(path: str, method: str = "GET", payload: Optional[Any] = None, user
         "Content-Type": "application/json",
     }
     body = None if payload is None else __import__("json").dumps(payload).encode()
-    request = Request(f"{SUPABASE_URL}/rest/v1/{path}", data=body, headers=headers, method=method)
+    request = Request(f"{SUPABASE_URL}/rest/v1/{quote(path, safe='/ ?=&.,*'.replace(' ', ''))}", data=body, headers=headers, method=method)
     request.add_header("Prefer", "return=representation")
     try:
         with urlopen(request, timeout=15) as response:
             raw = response.read()
             return __import__("json").loads(raw) if raw else None
-    except HTTPError as error:
-        detail = error.read().decode(errors="replace")
-        raise SupabaseRepositoryError(f"Supabase request failed ({error.code})") from error
+    except (HTTPError, URLError, TimeoutError) as error:
+        raise SupabaseRepositoryError("Supabase request failed") from error
 
 
 def ensure_organization(user_id: str, organization_name: str = "AI Attendance System") -> str:
@@ -67,7 +67,7 @@ def upload_face_image(organization_id: str, filename: str, image_bytes: bytes, c
     try:
         with urlopen(request, timeout=20):
             return path
-    except HTTPError as error:
+    except (HTTPError, URLError, TimeoutError) as error:
         raise SupabaseRepositoryError("Face image upload failed") from error
 
 
@@ -84,7 +84,7 @@ def create_signed_image_url(path: str, expires_in: int = 3600) -> str:
         with urlopen(request, timeout=15) as response:
             result = __import__("json").loads(response.read())
             return f"{SUPABASE_URL}/storage/v1{result.get('signedURL', '')}"
-    except HTTPError as error:
+    except (HTTPError, URLError, TimeoutError) as error:
         raise SupabaseRepositoryError("Face image URL generation failed") from error
 
 
@@ -110,3 +110,31 @@ def delete_attendance(organization_id: str, record_id: str) -> None:
 
 def delete_person(organization_id: str, person_id: str) -> None:
     _request(f"people?id=eq.{person_id}&organization_id=eq.{organization_id}", "DELETE")
+
+
+def list_all_attendance(organization_id: str) -> List[Dict[str, Any]]:
+    rows = []
+    while True:
+        batch = list_attendance(organization_id, limit=500, offset=len(rows))
+        rows.extend(batch)
+        if len(batch) < 500:
+            return rows
+
+
+def get_organization_settings(organization_id: str) -> Dict[str, Any]:
+    rows = _request(f"organizations?id=eq.{organization_id}&select=settings&limit=1")
+    return (rows[0].get("settings") or {}) if rows else {}
+
+
+def save_organization_settings(organization_id: str, settings: Dict[str, Any]) -> None:
+    _request(f"organizations?id=eq.{organization_id}", "PATCH", {"settings": settings})
+
+
+def download_face_image(path: str) -> bytes:
+    request = Request(f"{SUPABASE_URL}/storage/v1/object/face-images/{quote(path)}", headers={
+        "apikey": SUPABASE_SERVICE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"})
+    try:
+        with urlopen(request, timeout=15) as response:
+            return response.read()
+    except (HTTPError, URLError, TimeoutError) as exc:
+        raise SupabaseRepositoryError("Face image download failed") from exc

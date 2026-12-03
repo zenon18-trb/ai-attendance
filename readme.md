@@ -246,3 +246,13 @@ This project is licensed under the **MIT License** — feel free to use, modify,
 <div align="center">
   <b>Built with ❤️ by zenon</b>
 </div>
+
+## Website audit update — deployment notes
+
+Before deploying this revision, run `migrations/001_workspace_metadata.sql` in your existing Supabase project. It adds organization-scoped settings, person department/role/email, and attendance method metadata. Existing records remain intact. The database and private `face-images` bucket must already exist; this is an additive migration, not a bootstrap schema.
+
+The website now refreshes via authenticated HTTP polling on every host. The old unauthenticated WebSocket feed and shared local photo/snapshot delivery are disabled. Face matching only uses photos belonging to the authenticated organization and requires the optional `face-recognition` dependency. Without that dependency, use manual check-in; generic image-feature matching no longer creates attendance records.
+
+Attendance dates and office start times currently follow the server's timezone. Set the deployment timezone consistently with your office. Duplicate cooldown is process-local and is not an atomic guarantee across multiple workers; a database transaction or unique event constraint is needed for strict multi-instance deduplication. Recognition downloads and encodes organization photos per scan; large rosters need a bounded organization-scoped embedding cache or background recognition worker.
+
+Run regression checks with `python -m pytest -q` after installing `pytest` and `httpx`. Tests use isolated repository fixtures and never write production attendance. The standalone `Main.py` kiosk and PDF generator are separate local utilities and do not share the website's Supabase roster.

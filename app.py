@@ -7,6 +7,7 @@ import base64
 import shutil
 import tempfile
 import asyncio
+import uuid
 from datetime import datetime, date, timedelta
 from typing import List, Optional, Dict, Any
 
@@ -16,9 +17,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict
 from PIL import Image
+import numpy as np
 import jwt
 from jwt import PyJWKClient
-from supabase_repo import ensure_organization, list_people as supabase_list_people, create_person as supabase_create_person, delete_person as supabase_delete_person, list_attendance as supabase_list_attendance, create_attendance as supabase_create_attendance, delete_attendance as supabase_delete_attendance, upload_face_image, create_signed_image_url, SupabaseRepositoryError
+from supabase_repo import get_organization_settings, save_organization_settings, download_face_image, list_all_attendance, ensure_organization, list_people as supabase_list_people, create_person as supabase_create_person, delete_person as supabase_delete_person, list_attendance as supabase_list_attendance, create_attendance as supabase_create_attendance, delete_attendance as supabase_delete_attendance, upload_face_image, create_signed_image_url, SupabaseRepositoryError
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 LOCAL_DEMO_MODE = os.environ.get("LOCAL_DEMO_MODE", "false").lower() == "true"
@@ -59,8 +61,10 @@ async def require_authenticated_request(request: Request, call_next):
                 return JSONResponse(status_code=503, content={"detail": "Organization service unavailable"})
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-    content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > 12 * 1024 * 1024:
+    content_length = request.headers.get("content-length", "0")
+    if not content_length.isdigit():
+        return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length"})
+    if int(content_length) > 12 * 1024 * 1024:
         return JSONResponse(status_code=413, content={"detail": "Request payload is too large"})
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -86,6 +90,10 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.middleware("http")(require_authenticated_request)
+
+@app.exception_handler(SupabaseRepositoryError)
+async def repository_error_handler(request: Request, exc: SupabaseRepositoryError):
+    return JSONResponse(status_code=503, content={"detail": "Storage service unavailable. Please try again."})
 
 # Base Paths (Source Repo)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -201,7 +209,6 @@ DEFAULT_SETTINGS = {
     "confidence_threshold": 0.55,
     "sound_effects_enabled": True,
     "speech_announcement_enabled": True,
-    "kiosk_mode_pin": "1234",
     "organization_name": "AI Attendance System",
     "theme_mode": "dark"
 }
@@ -430,18 +437,8 @@ def append_to_csv(name: str, t_str: str, d_str: str):
 
 # WebSocket Live Broadcast Helper
 async def broadcast_event(event_type: str, data: Any):
-    if not connected_websockets:
-        return
-    message = json.dumps({"type": event_type, "data": data, "timestamp": time.time()})
-    dead_sockets = []
-    for ws in connected_websockets:
-        try:
-            await ws.send_text(message)
-        except Exception:
-            dead_sockets.append(ws)
-    for ws in dead_sockets:
-        if ws in connected_websockets:
-            connected_websockets.remove(ws)
+    # Clients refresh through organization-scoped authenticated HTTP requests.
+    return
 
 # Models
 class MarkAttendanceRequest(BaseModel):
@@ -454,7 +451,7 @@ class MarkAttendanceRequest(BaseModel):
 
 class SettingsModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    office_start_time: str = Field(min_length=5, max_length=5)
+    office_start_time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
     late_grace_minutes: int = Field(ge=0, le=240)
     cooldown_seconds: int = Field(ge=0, le=86400)
     confidence_threshold: float = Field(ge=0, le=1)
@@ -486,7 +483,7 @@ try:
     import face_recognition
     HAS_FACE_RECOGNITION = True
 except Exception as e:
-    print(f"Notice: face_recognition unavailable ({e}). Deep neural matching disabled; using OpenCV/fallback.")
+    print(f"Notice: face_recognition unavailable ({e}). Use manual check-in until the optional recognition dependency is installed.")
 
 try:
     import cv2
@@ -500,7 +497,7 @@ try:
             except Exception:
                 pass
 except Exception as e:
-    print(f"Notice: OpenCV / NumPy unavailable in this environment ({e}). Running in resilient fallback mode.")
+    print(f"Notice: OpenCV / NumPy unavailable in this environment ({e}). Manual check-in remains available.")
     HAS_CV2 = False
 
 # High-Performance In-Memory 128D Face Encodings Cache (Name -> np.ndarray)
@@ -574,7 +571,7 @@ async def health_check():
 @app.get("/api/status")
 async def get_system_status(request: Request):
     people_rows = supabase_list_people(request.state.organization_id)
-    attendance_rows = supabase_list_attendance(request.state.organization_id, limit=500, offset=0)
+    attendance_rows = list_all_attendance(request.state.organization_id)
     persons = people_rows
     records = attendance_rows
     today_str = datetime.now().date().isoformat()
@@ -590,6 +587,21 @@ async def get_system_status(request: Request):
         "version": "2.0.0"
     }
 
+def attendance_records(organization_id: str):
+    people = {p["name"].upper(): p for p in supabase_list_people(organization_id)}
+    records = []
+    for row in list_all_attendance(organization_id):
+        person = people.get(row["person_name"].upper(), {})
+        records.append({
+            "id": row["id"], "name": row["person_name"], "displayName": row["person_name"],
+            "department": person.get("department") or "General", "role": person.get("role") or "Member",
+            "date": row.get("captured_at", "")[:10], "time": row.get("captured_at", "")[11:19],
+            "status": "On Time" if row.get("status") == "Present" else row.get("status", "On Time"),
+            "confidence": round(float(row.get("confidence") or 0) * 100, 1),
+            "snapshot": "", "method": row.get("method") or "Attendance check-in",
+        })
+    return records
+
 @app.get("/api/attendance")
 async def get_attendance(
     request: Request,
@@ -600,16 +612,7 @@ async def get_attendance(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0)
 ):
-    try:
-        rows = supabase_list_attendance(request.state.organization_id, limit=500, offset=0)
-        records = [{
-            "id": row["id"], "name": row["person_name"], "displayName": row["person_name"],
-            "date": row.get("captured_at", "")[:10], "time": row.get("captured_at", "")[11:19],
-            "status": row.get("status", "Present"), "confidence": float(row["confidence"] or 0) * 100 if row.get("confidence") is not None else 0,
-            "snapshot": create_signed_image_url(row.get("snapshot_path", "")), "method": "AI Facial Recognition",
-        } for row in rows]
-    except SupabaseRepositoryError as exc:
-        raise HTTPException(status_code=503, detail="Attendance service unavailable") from exc
+    records = attendance_records(request.state.organization_id)
     filtered = records
 
     if search:
@@ -637,8 +640,12 @@ async def get_attendance(
 
 @app.post("/api/attendance/mark")
 async def mark_attendance(req: MarkAttendanceRequest, request: Request):
-    settings = load_settings()
+    settings = {**DEFAULT_SETTINGS, **get_organization_settings(request.state.organization_id)}
+    people = supabase_list_people(request.state.organization_id)
     name_upper = req.name.strip().upper()
+    p_info = next((p for p in people if p["name"].upper() == name_upper), None)
+    if p_info is None:
+        raise HTTPException(status_code=404, detail="Person is not in this organization")
     now = datetime.now()
     t_str = now.strftime("%H:%M:%S")
     d_str = now.strftime("%d/%m/%Y")
@@ -646,7 +653,7 @@ async def mark_attendance(req: MarkAttendanceRequest, request: Request):
 
     # Check anti-duplicate cooldown
     cooldown = settings.get("cooldown_seconds", 300)
-    last_time = last_mark_timestamps.get(name_upper, 0)
+    last_time = last_mark_timestamps.get((request.state.organization_id, name_upper), 0)
     time_since = now_ts - last_time
 
     if time_since < cooldown:
@@ -662,25 +669,7 @@ async def mark_attendance(req: MarkAttendanceRequest, request: Request):
             }
         )
 
-    # Save snapshot if provided
     snapshot_url = ""
-    if req.snapshot and req.snapshot.startswith("data:image"):
-        try:
-            header, encoded = req.snapshot.split(",", 1)
-            img_data = base64.b64decode(encoded)
-            snap_filename = f"snap_{name_upper}_{int(now_ts)}.jpg"
-            snap_path = os.path.join(SNAPSHOTS_DIR, snap_filename)
-            with open(snap_path, "wb") as f:
-                f.write(img_data)
-            snapshot_url = f"/api/snapshots/{snap_filename}"
-        except Exception as e:
-            print(f"Snapshot save error: {e}")
-
-    # Look up person info
-    persons = {p["name"].upper(): p for p in load_persons()}
-    p_info = persons.get(name_upper, {})
-    if not snapshot_url:
-        snapshot_url = p_info.get("image", "")
 
     # Calculate On-Time vs Late
     status = "On Time"
@@ -702,7 +691,7 @@ async def mark_attendance(req: MarkAttendanceRequest, request: Request):
         "time": t_str,
         "date": d_str,
         "status": status,
-        "confidence": round(req.confidence or 98.0, 1),
+        "confidence": round(req.confidence if req.confidence is not None else 98.0, 1),
         "method": req.method or "AI Facial Recognition",
         "snapshot": snapshot_url,
         "deviceInfo": req.deviceInfo,
@@ -713,9 +702,10 @@ async def mark_attendance(req: MarkAttendanceRequest, request: Request):
         stored = supabase_create_attendance(request.state.organization_id, {
             "person_name": name_upper,
             "status": "Present" if status == "On Time" else status,
-            "confidence": min(max((req.confidence or 98.0) / 100, 0), 1),
+            "confidence": min(max((req.confidence if req.confidence is not None else 98.0) / 100, 0), 1),
             "captured_at": now.isoformat(),
             "snapshot_path": None,
+            "method": req.method,
         })
         new_record["id"] = stored["id"]
         new_record["timestamp"] = stored.get("captured_at", now.isoformat())
@@ -723,10 +713,10 @@ async def mark_attendance(req: MarkAttendanceRequest, request: Request):
         raise HTTPException(status_code=503, detail="Attendance service unavailable") from exc
 
     # Keep the local CSV as an offline export only; Supabase is the source of truth.
-    append_to_csv(name_upper, t_str, d_str)
+    # Supabase is the sole source of organization attendance data.
 
     # Update cooldown memory
-    last_mark_timestamps[name_upper] = now_ts
+    last_mark_timestamps[(request.state.organization_id, name_upper)] = now_ts
 
     # Broadcast event via WebSockets
     await broadcast_event("NEW_ATTENDANCE", new_record)
@@ -743,153 +733,36 @@ async def recognize_camera_frame(req: FrameRecognizeRequest, request: Request):
     if not req.frameBase64 or not req.frameBase64.startswith("data:image"):
         raise HTTPException(status_code=400, detail="Invalid frame")
     
-    persons = load_persons()
-    if not persons:
-        return {"matched": False, "message": "No enrolled staff available in directory"}
-
+    if not HAS_FACE_RECOGNITION:
+        raise HTTPException(status_code=503, detail="Face recognition is unavailable. Use manual check-in.")
     try:
-        header, encoded = req.frameBase64.split(",", 1)
-        frame_bytes = base64.b64decode(encoded)
-        
-        best_name = None
-        best_confidence = 0.0
-        method_used = "AI Facial Recognition"
-        
-        # 1. Primary Engine: High-Precision 128D Deep Facial Recognition
-        if HAS_FACE_RECOGNITION and known_face_encodings_cache:
-            try:
-                pil_img = Image.open(io.BytesIO(frame_bytes)).convert("RGB")
-                img_rgb = np.array(pil_img)
-                
-                # Fast downsample if frame is excessively large
-                h, w, _ = img_rgb.shape
-                if w > 640:
-                    scale = 640.0 / w
-                    small_w = int(w * scale)
-                    small_h = int(h * scale)
-                    pil_small = pil_img.resize((small_w, small_h), Image.Resampling.BILINEAR)
-                    frame_for_detect = np.array(pil_small)
-                else:
-                    frame_for_detect = img_rgb
-
-                # Detect face locations & compute 128D encodings
-                face_locations = face_recognition.face_locations(frame_for_detect, model="hog")
-                if face_locations:
-                    face_encs = face_recognition.face_encodings(frame_for_detect, face_locations)
-                    
-                    if face_encs and known_face_encodings_cache:
-                        known_names = list(known_face_encodings_cache.keys())
-                        known_encs = [known_face_encodings_cache[k] for k in known_names]
-                        
-                        settings = load_settings()
-                        threshold = float(settings.get("confidence_threshold", 0.55))
-
-                        for face_enc in face_encs:
-                            distances = face_recognition.face_distance(known_encs, face_enc)
-                            if len(distances) > 0:
-                                min_idx = int(np.argmin(distances))
-                                min_dist = float(distances[min_idx])
-                                
-                                if min_dist <= threshold:
-                                    best_name = known_names[min_idx]
-                                    # Convert euclidean distance (0.0 to 0.6) to realistic match percentage
-                                    calc_conf = round(max(80.0, min(99.6, (1.0 - (min_dist / 1.1)) * 100)), 1)
-                                    best_confidence = calc_conf
-                                    method_used = "AI Facial Recognition (128D Deep Net)"
-                                    break
-            except Exception as e_fr:
-                print(f"Deep face_recognition error: {e_fr}")
-
-        # 2. Resilient Tier 2 Fallback: OpenCV ORB / Histogram Matching
-        if not best_name and HAS_CV2:
-            try:
-                nparr = np.frombuffer(frame_bytes, np.uint8)
-                img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-                if img is not None:
-                    orb = cv2.ORB_create(nfeatures=600)
-                    bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
-                    
-                    kp_frame, des_frame = orb.detectAndCompute(img, None)
-                    img_flipped = cv2.flip(img, 1)
-                    kp_flipped, des_flipped = orb.detectAndCompute(img_flipped, None)
-
-                    if (des_frame is not None and len(des_frame) >= 5) or (des_flipped is not None and len(des_flipped) >= 5):
-                        h_small = cv2.resize(img, (120, 120))
-                        hist_frame = cv2.calcHist([h_small], [0, 1, 2], None, [8, 8, 8], [0, 256, 0, 256, 0, 256])
-                        cv2.normalize(hist_frame, hist_frame, 0, 1, cv2.NORM_MINMAX)
-
-                        best_composite = 0.0
-                        for check_dir in [IMAGES_DIR, os.path.join(BASE_DIR, "Images")]:
-                            if not os.path.exists(check_dir):
-                                continue
-                            for fname in os.listdir(check_dir):
-                                if not fname.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
-                                    continue
-                                fpath = os.path.join(check_dir, fname)
-                                ref_img = cv2.imread(fpath)
-                                if ref_img is None:
-                                    continue
-
-                                kp_ref, des_ref = orb.detectAndCompute(ref_img, None)
-                                if des_ref is None:
-                                    continue
-
-                                matches_orig = bf.match(des_ref, des_frame) if des_frame is not None else []
-                                good_orig = [m for m in matches_orig if m.distance < 60]
-
-                                matches_flip = bf.match(des_ref, des_flipped) if des_flipped is not None else []
-                                good_flip = [m for m in matches_flip if m.distance < 60]
-
-                                good_count = max(len(good_orig), len(good_flip))
-
-                                ref_small = cv2.resize(ref_img, (120, 120))
-                                hist_ref = cv2.calcHist([ref_small], [0, 1, 2], None, [8, 8, 8], [0, 256, 0, 256, 0, 256])
-                                cv2.normalize(hist_ref, hist_ref, 0, 1, cv2.NORM_MINMAX)
-                                hist_sim = max(0.0, cv2.compareHist(hist_frame, hist_ref, cv2.HISTCMP_CORREL))
-
-                                match_ratio = good_count / max(len(des_ref), 1)
-                                composite = (match_ratio * 0.65) + (hist_sim * 0.35)
-
-                                if composite > best_composite and (good_count >= 12 or (good_count >= 8 and hist_sim > 0.4)):
-                                    best_composite = composite
-                                    best_name = os.path.splitext(fname)[0].upper()
-                                    best_confidence = round(min(98.5, max(80.0, 75.0 + (composite * 25.0))), 1)
-                                    method_used = "Computer Vision Feature Match"
-            except Exception as e_cv:
-                print(f"OpenCV fallback error: {e_cv}")
-
-        if best_name:
-            confidence = best_confidence or 98.0
-            mark_res = await mark_attendance(MarkAttendanceRequest(
-                name=best_name,
-                confidence=confidence,
-                method=method_used,
-                snapshot=req.frameBase64
-            ), request)
-            
-            if isinstance(mark_res, JSONResponse):
-                res_dict = json.loads(mark_res.body.decode())
-                return {
-                    "matched": True,
-                    "name": best_name,
-                    "confidence": confidence,
-                    "alreadyMarked": True,
-                    "message": res_dict.get("message")
-                }
-            
-            return {
-                "matched": True,
-                "name": best_name,
-                "confidence": confidence,
-                "record": mark_res.get("record"),
-                "message": mark_res.get("message")
-            }
-        
-        return {"matched": False, "message": "Face not recognized in staff directory"}
-    except Exception as e:
-        print(f"Recognition error: {e}")
-        return {"matched": False, "error": str(e)}
-
+        frame_bytes = base64.b64decode(req.frameBase64.split(",", 1)[1], validate=True)
+        frame = np.array(Image.open(io.BytesIO(frame_bytes)).convert("RGB"))
+        faces = face_recognition.face_encodings(frame)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Provide a valid image") from exc
+    if len(faces) != 1:
+        return {"matched": False, "message": "Position exactly one face in the camera."}
+    organization_id = request.state.organization_id
+    settings = {**DEFAULT_SETTINGS, **get_organization_settings(organization_id)}
+    candidates = []
+    for person in supabase_list_people(organization_id):
+        path = person.get("image_path")
+        if not path or not path.startswith(organization_id + "/"):
+            continue
+        image_bytes = download_face_image(path)
+        encodings = face_recognition.face_encodings(np.array(Image.open(io.BytesIO(image_bytes)).convert("RGB")))
+        if encodings:
+            distance = float(face_recognition.face_distance([encodings[0]], faces[0])[0])
+            candidates.append((distance, person["name"]))
+    if not candidates or min(candidates)[0] > settings["confidence_threshold"]:
+        return {"matched": False, "message": "Face not recognized in your staff directory."}
+    distance, name = min(candidates)
+    confidence = round((1 - distance) * 100, 1)
+    result = await mark_attendance(MarkAttendanceRequest(name=name, confidence=confidence), request)
+    if isinstance(result, JSONResponse):
+        return {"matched": True, "name": name, "confidence": confidence, **json.loads(result.body)}
+    return {"matched": True, "name": name, "confidence": confidence, **result}
 
 @app.delete("/api/attendance/{record_id}")
 async def delete_attendance_record(record_id: str, request: Request):
@@ -900,18 +773,14 @@ async def delete_attendance_record(record_id: str, request: Request):
     await broadcast_event("ATTENDANCE_DELETED", {"id": record_id})
     return {"success": True, "message": "Record deleted"}
 
+def csv_safe(value):
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
+        return "'" + value
+    return value
+
 @app.get("/api/attendance/export")
 async def export_attendance(request: Request, format: str = Query("csv")):
-    try:
-        rows = supabase_list_attendance(request.state.organization_id, limit=500, offset=0)
-        records = [{
-            "id": row["id"], "name": row["person_name"], "displayName": row["person_name"],
-            "date": row.get("captured_at", "")[:10], "time": row.get("captured_at", "")[11:19],
-            "status": row.get("status", "Present"), "confidence": float(row["confidence"] or 0) * 100 if row.get("confidence") is not None else 0,
-            "method": "AI Facial Recognition",
-        } for row in rows]
-    except SupabaseRepositoryError as exc:
-        raise HTTPException(status_code=503, detail="Attendance service unavailable") from exc
+    records = attendance_records(request.state.organization_id)
     if format.lower() == "json":
         return JSONResponse(content=records, headers={"Content-Disposition": "attachment; filename=attendance_export.json"})
     
@@ -920,7 +789,7 @@ async def export_attendance(request: Request, format: str = Query("csv")):
     writer = csv.writer(output)
     writer.writerow(["ID", "Name", "Display Name", "Department", "Role", "Date", "Time", "Status", "Confidence (%)", "Method"])
     for r in records:
-        writer.writerow([
+        writer.writerow([csv_safe(value) for value in [
             r.get("id", ""),
             r.get("name", ""),
             r.get("displayName", ""),
@@ -931,7 +800,7 @@ async def export_attendance(request: Request, format: str = Query("csv")):
             r.get("status", ""),
             r.get("confidence", ""),
             r.get("method", "")
-        ])
+        ]])
     output.seek(0)
     return Response(
         content=output.getvalue(),
@@ -947,18 +816,18 @@ async def get_persons(request: Request):
         people_rows = supabase_list_people(request.state.organization_id)
         persons = [{
             "id": p["id"], "name": p["name"], "displayName": p["name"],
-            "employeeId": p["employee_id"], "image": create_signed_image_url(p.get("image_path", "")),
+            "employeeId": p["employee_id"], "department": p.get("department"), "role": p.get("role"), "image": create_signed_image_url(p.get("image_path", "")),
             "registeredDate": p.get("created_at", "")[:10], "active": True,
         } for p in people_rows]
     except SupabaseRepositoryError as exc:
         raise HTTPException(status_code=503, detail="People service unavailable") from exc
-    records = supabase_list_attendance(request.state.organization_id, limit=500, offset=0)
+    records = list_all_attendance(request.state.organization_id)
     
     # Enrich with attendance stats from the same organization.
     for p in persons:
         uname = p["name"].upper()
         p_records = [r for r in records if r.get("person_name", "").upper() == uname]
-        p["totalAttendance"] = len(p_records)
+        p["totalAttendance"] = len({r.get("captured_at", "")[:10] for r in p_records})
         p["lastSeen"] = p_records[0].get("captured_at", "") if p_records else "Never"
     
     return persons
@@ -978,27 +847,21 @@ async def create_person(req: PersonCreateRequest, request: Request):
             raise HTTPException(status_code=400, detail=f"Person '{uname}' is already registered.")
     persons = existing_people
 
-    # Save image
-    img_filename = f"{uname.lower().replace(' ', '_')}.jpg"
-    img_path = os.path.join(IMAGES_DIR, img_filename)
-    
-    if req.imageBase64 and req.imageBase64.startswith("data:image"):
+    img_filename = f"{uuid.uuid4().hex}.jpg"
+    img_data = None
+    if req.imageBase64:
         try:
-            header, encoded = req.imageBase64.split(",", 1)
-            img_data = base64.b64decode(encoded)
-            with open(img_path, "wb") as f:
-                f.write(img_data)
-        except Exception as e:
-            print(f"Warning saving image: {e}")
-    else:
-        try:
-            img = Image.new("RGB", (300, 300), color=(30, 41, 59))
-            img.save(img_path)
-        except Exception as e:
-            print(f"Warning saving placeholder image: {e}")
+            raw = base64.b64decode(req.imageBase64.split(",", 1)[1], validate=True)
+            image = Image.open(io.BytesIO(raw))
+            image.thumbnail((1200, 1200))
+            output = io.BytesIO()
+            image.convert("RGB").save(output, format="JPEG")
+            img_data = output.getvalue()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Provide a valid image file") from exc
 
     new_person = {
-        "id": f"EMP-{len(persons) + 1:04d}",
+        "id": f"EMP-{uuid.uuid4().hex[:12].upper()}",
         "name": uname,
         "displayName": req.displayName or uname.replace("_", " ").title(),
         "department": req.department or "Engineering",
@@ -1011,24 +874,18 @@ async def create_person(req: PersonCreateRequest, request: Request):
 
     try:
         image_path = ""
-        if req.imageBase64 and req.imageBase64.startswith("data:image"):
-            _, encoded = req.imageBase64.split(",", 1)
-            image_path = upload_face_image(request.state.organization_id, img_filename, base64.b64decode(encoded))
+        if img_data:
+            image_path = upload_face_image(request.state.organization_id, img_filename, img_data)
         stored_person = supabase_create_person(request.state.organization_id, {
             "name": uname,
             "employee_id": new_person["id"],
+            "department": req.department, "role": req.role, "email": req.email,
             "image_path": image_path or None,
         })
         new_person["id"] = stored_person["id"]
         new_person["image"] = create_signed_image_url(image_path)
     except SupabaseRepositoryError as exc:
         raise HTTPException(status_code=503, detail="Supabase enrollment service unavailable") from exc
-
-    # Immediately compute and register face embedding in memory
-    if HAS_FACE_RECOGNITION and os.path.exists(img_path):
-        new_enc = compute_face_encoding_from_file(img_path)
-        if new_enc is not None:
-            known_face_encodings_cache[uname] = new_enc
 
     await broadcast_event("PERSON_REGISTERED", new_person)
     return {"success": True, "person": new_person, "message": f"Successfully enrolled {new_person['displayName']}."}
@@ -1050,19 +907,6 @@ async def delete_person(name: str, request: Request):
     except SupabaseRepositoryError as exc:
         raise HTTPException(status_code=503, detail="Supabase deletion service unavailable") from exc
 
-    # Evict from facial embedding cache
-    known_face_encodings_cache.pop(uname, None)
-
-    # Attempt to remove image file
-    for check_dir in [IMAGES_DIR, os.path.join(BASE_DIR, "Images")]:
-        if os.path.exists(check_dir):
-            for fname in os.listdir(check_dir):
-                if os.path.splitext(fname)[0].upper() == uname:
-                    try:
-                        os.remove(os.path.join(check_dir, fname))
-                    except Exception:
-                        pass
-
     await broadcast_event("PERSON_DELETED", {"name": uname})
     return {"success": True, "message": f"Person '{uname}' deleted."}
 
@@ -1070,19 +914,11 @@ DEFAULT_AVATAR_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="128" heig
 
 @app.get("/api/persons/photo/{filename}")
 async def get_person_photo(filename: str):
-    for d in [IMAGES_DIR, os.path.join(BASE_DIR, "Images")]:
-        path = os.path.join(d, filename)
-        if os.path.exists(path) and os.path.isfile(path):
-            return FileResponse(path)
     return Response(content=DEFAULT_AVATAR_SVG, media_type="image/svg+xml")
 
 @app.get("/api/snapshots/{filename}")
 async def get_snapshot_photo(filename: str):
-    for d in [SNAPSHOTS_DIR, os.path.join(BASE_DIR, "data", "snapshots")]:
-        path = os.path.join(d, filename)
-        if os.path.exists(path) and os.path.isfile(path):
-            return FileResponse(path)
-    return Response(content=DEFAULT_AVATAR_SVG, media_type="image/svg+xml")
+    raise HTTPException(status_code=404, detail="Use organization-scoped signed storage URLs")
 
 # ----------------- Analytics & Intelligence API ----------------- #
 
@@ -1090,15 +926,10 @@ async def get_snapshot_photo(filename: str):
 async def get_analytics(request: Request):
     try:
         persons = supabase_list_people(request.state.organization_id)
-        attendance_rows = supabase_list_attendance(request.state.organization_id, limit=500, offset=0)
+        attendance_rows = list_all_attendance(request.state.organization_id)
     except SupabaseRepositoryError as exc:
         raise HTTPException(status_code=503, detail="Analytics service unavailable") from exc
-    records = [{
-        "name": row["person_name"],
-        "date": row.get("captured_at", "")[:10],
-        "time": row.get("captured_at", "")[11:19],
-        "status": row.get("status", "Present"),
-    } for row in attendance_rows]
+    records = attendance_records(request.state.organization_id)
     total_persons = len(persons)
     
     today_str = datetime.now().date().isoformat()
@@ -1108,8 +939,11 @@ async def get_analytics(request: Request):
     present_count = len(unique_present_names)
     absent_count = max(0, total_persons - present_count)
     
-    on_time_count = sum(1 for r in today_records if r.get("status") == "On Time")
-    late_count = sum(1 for r in today_records if r.get("status") == "Late")
+    first_arrivals = {}
+    for record in sorted(today_records, key=lambda r: r["time"]):
+        first_arrivals.setdefault(record["name"].upper(), record)
+    on_time_count = sum(r["status"] == "On Time" for r in first_arrivals.values())
+    late_count = sum(r["status"] == "Late" for r in first_arrivals.values())
     
     attendance_rate = round((present_count / total_persons * 100), 1) if total_persons > 0 else 0
     on_time_rate = round((on_time_count / present_count * 100), 1) if present_count > 0 else 100
@@ -1170,13 +1004,13 @@ async def get_analytics(request: Request):
 # ----------------- Settings API ----------------- #
 
 @app.get("/api/settings")
-async def get_settings():
-    return load_settings()
+async def get_settings(request: Request):
+    return {**DEFAULT_SETTINGS, **get_organization_settings(request.state.organization_id)}
 
 @app.post("/api/settings")
-async def update_settings(settings: SettingsModel):
+async def update_settings(settings: SettingsModel, request: Request):
     data = settings.model_dump()
-    save_settings(data)
+    save_organization_settings(request.state.organization_id, data)
     await broadcast_event("SETTINGS_UPDATED", data)
     return {"success": True, "settings": data, "message": "Settings updated successfully."}
 
@@ -1184,26 +1018,7 @@ async def update_settings(settings: SettingsModel):
 
 @app.websocket("/ws/live")
 async def websocket_live_feed(websocket: WebSocket):
-    await websocket.accept()
-    connected_websockets.append(websocket)
-    try:
-        # Send initial handshake state
-        await websocket.send_text(json.dumps({
-            "type": "INIT_STATE",
-            "data": {
-                "serverTime": datetime.now().isoformat(),
-                "connectedClients": len(connected_websockets)
-            }
-        }))
-        while True:
-            # Keep alive and receive client pings/messages
-            data = await websocket.receive_text()
-    except WebSocketDisconnect:
-        if websocket in connected_websockets:
-            connected_websockets.remove(websocket)
-    except Exception:
-        if websocket in connected_websockets:
-            connected_websockets.remove(websocket)
+    await websocket.close(code=1008, reason="Use authenticated HTTP polling")
 
 # Serve Frontend Static Assets and Main Index
 if os.path.exists(STATIC_DIR):

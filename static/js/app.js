@@ -46,7 +46,14 @@ function installAuthenticatedFetch() {
     const { data: { session } } = await supabaseClient.auth.getSession();
     const headers = new Headers(init.headers || {});
     if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`);
-    return originalFetch(input, { ...init, headers });
+    const response = await originalFetch(input, { ...init, headers });
+    if (!response.ok) {
+      const error = await response.clone().json().catch(() => ({}));
+      const message = typeof error.detail === 'string' ? error.detail : 'Please check your input and try again.';
+      showToast(message, 'error');
+      throw new Error(message);
+    }
+    return response;
   };
   authenticatedFetchInstalled = true;
 }
@@ -64,6 +71,8 @@ async function initAuth() {
   const modeToggle = document.getElementById('authModeToggle');
   const switchText = document.getElementById('authSwitchText');
   let isSignUp = false;
+  shell.hidden = true;
+  form.addEventListener('submit', event => event.preventDefault());
 
   const updateAuthMode = () => {
     title.textContent = isSignUp ? 'Create your account' : 'Sign in to continue';
@@ -73,6 +82,7 @@ async function initAuth() {
     submit.textContent = isSignUp ? 'Create account' : 'Sign in';
     confirmGroup.hidden = !isSignUp;
     confirmPassword.required = isSignUp;
+    document.getElementById('authPassword').autocomplete = isSignUp ? 'new-password' : 'current-password';
     modeToggle.textContent = isSignUp ? 'Back to sign in' : 'Create an account';
     switchText.firstChild.textContent = isSignUp ? 'Already have an account? ' : 'New to AI Attendance? ';
     message.textContent = '';
@@ -86,7 +96,8 @@ async function initAuth() {
   try {
     const config = await fetch('/api/supabase-config').then((response) => response.json());
     if (!config.url || !config.publishableKey || !window.supabase) {
-      message.textContent = 'Sign-in is not configured for this environment.';
+      message.textContent = 'This workspace is not configured yet. Ask your administrator to connect authentication.';
+      submit.disabled = true;
       return false;
     }
     supabaseClient = window.supabase.createClient(config.url, config.publishableKey);
@@ -139,33 +150,34 @@ async function initAuth() {
           if (data.session) {
             window.location.reload();
           } else {
-            message.textContent = 'Account created. Check your email to confirm your address, then sign in.';
             isSignUp = false;
             updateAuthMode();
+            message.textContent = 'Account created. Check your email to confirm your address, then sign in.';
           }
         } catch (error) {
           console.error('[v0] Sign-up request failed:', error);
           message.textContent = error.message || 'Sign-up is unavailable right now. Please try again.';
         } finally {
           submit.disabled = false;
-          submit.textContent = 'Create account';
+          submit.textContent = isSignUp ? 'Create account' : 'Sign in';
         }
         return;
       }
 
       submit.disabled = true;
       submit.textContent = 'Signing in…';
-      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
-      submit.disabled = false;
-      if (error) {
-        const authMessages = {
-          invalid_credentials: 'That email or password is incorrect.',
-          email_not_confirmed: 'Please confirm your email address before signing in.',
-          user_not_found: 'No account exists for that email yet. Create an account first.'
-        };
-        message.textContent = authMessages[error.code] || error.message || 'We could not sign you in. Please try again.';
-        submit.textContent = 'Sign in';
+      try {
+        const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+        if (error) {
+          message.textContent = error.code === 'invalid_credentials' ? 'That email or password is incorrect.' : error.message;
+          return;
+        }
+      } catch (error) {
+        message.textContent = 'Unable to sign in. Check your connection and try again.';
         return;
+      } finally {
+        submit.disabled = false;
+        submit.textContent = 'Sign in';
       }
       window.location.reload();
     });
@@ -179,18 +191,19 @@ async function initAuth() {
 
 // Initialize Application on DOM Content Loaded
 document.addEventListener('DOMContentLoaded', async () => {
-  if (!await initAuth()) return;
   initTheme();
+  if (!await initAuth()) return;
   initClock();
   initNavigation();
-  initWebSocket();
+  startPollingFallback();
   await loadSettings();
   await loadPersons();
   await loadAttendanceLogs();
   await loadAnalytics();
-  initWebcam();
+  initWebcamControls();
   initModals();
   initChartEngines();
+  initAccessibility();
 });
 
 /* ==========================================================================
@@ -248,7 +261,14 @@ function initNavigation() {
   };
 
   const activateView = (targetView) => {
-    navItems.forEach(n => n.classList.toggle('active', n.getAttribute('data-view') === targetView));
+    if (!titleMap[targetView]) targetView = 'dashboard';
+    navItems.forEach(n => {
+      const active = n.getAttribute('data-view') === targetView;
+      n.classList.toggle('active', active);
+      if (active) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
+    });
+    if (targetView !== 'scanner') stopScanner();
+    history.replaceState(null, '', '#' + targetView);
     viewSections.forEach(s => s.classList.remove('active-view'));
     const activeSection = document.getElementById(`view${targetView.charAt(0).toUpperCase() + targetView.slice(1)}`);
     if (activeSection) activeSection.classList.add('active-view');
@@ -258,12 +278,14 @@ function initNavigation() {
     if (targetView === 'roster') renderRosterGrid();
     if (targetView === 'analytics') loadAnalytics();
     if (targetView === 'dashboard') renderDashboard();
-    if (targetView === 'reports') renderReportPreview();
+    if (targetView === 'reports') loadAttendanceLogs();
     document.getElementById('appSidebar')?.classList.remove('mobile-open');
+    document.getElementById('btnMobileMenu').setAttribute('aria-expanded', 'false');
   };
 
   navItems.forEach(item => {
-    item.addEventListener('click', () => {
+    item.addEventListener('click', (event) => {
+      event.preventDefault();
       const targetView = item.getAttribute('data-view');
       if (!targetView) return;
 
@@ -271,12 +293,15 @@ function initNavigation() {
     });
   });
 
+  activateView(location.hash.slice(1) || 'dashboard');
+
   // Mobile Menu Toggle
   const mobileBtn = document.getElementById('btnMobileMenu');
   const sidebar = document.getElementById('appSidebar');
   if (mobileBtn && sidebar) {
     mobileBtn.addEventListener('click', () => {
-      sidebar.classList.toggle('mobile-open');
+      const open = sidebar.classList.toggle('mobile-open');
+      mobileBtn.setAttribute('aria-expanded', String(open));
     });
   }
 
@@ -297,129 +322,54 @@ function initNavigation() {
    WEBCAM & REAL-TIME AI VISION SCANNER
    ========================================================================== */
 
-async function initWebcam() {
-  const video = document.getElementById('webcamVideo');
-  const cameraSelect = document.getElementById('cameraSelect');
-  const flipBtn = document.getElementById('btnFlipCamera');
-  const testScanBtn = document.getElementById('btnTestScan');
-
-  if (flipBtn) {
-    flipBtn.addEventListener('click', () => {
-      AppState.isMirrored = !AppState.isMirrored;
-      if (video) {
-        video.style.transform = AppState.isMirrored ? 'scaleX(-1)' : 'scaleX(1)';
-      }
-    });
-  }
-
-  if (testScanBtn) {
-    testScanBtn.addEventListener('click', () => {
-      triggerSimulatedScan();
-    });
-  }
-
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const videoDevices = devices.filter(d => d.kind === 'videoinput');
-    
-    if (cameraSelect && videoDevices.length > 0) {
-      cameraSelect.innerHTML = '';
-      videoDevices.forEach((device, i) => {
-        const opt = document.createElement('option');
-        opt.value = device.deviceId;
-        opt.textContent = device.label || `Camera ${i + 1}`;
-        cameraSelect.appendChild(opt);
-      });
-
-      cameraSelect.addEventListener('change', () => {
-        startCameraStream(cameraSelect.value);
-      });
-    }
-
-    await startCameraStream(videoDevices[0]?.deviceId);
-  } catch (err) {
-    console.warn('Webcam permission or device error, activating simulated feed:', err);
-    startSimulatedScanner();
-  }
-
-  // Start Frame Tracker & HUD loop
-  startVisionTrackingLoop();
+function initWebcamControls() {
+  document.getElementById('btnStartCamera').addEventListener('click', startCameraStream);
+  document.getElementById('btnStopCamera').addEventListener('click', stopScanner);
+  document.getElementById('btnFlipCamera').addEventListener('click', () => {
+    AppState.isMirrored = !AppState.isMirrored;
+    document.getElementById('webcamVideo').style.transform = AppState.isMirrored ? 'scaleX(-1)' : 'none';
+  });
+  document.getElementById('btnTestScan').addEventListener('click', async () => {
+    const button = document.getElementById('btnTestScan');
+    button.disabled = true;
+    try { await triggerSimulatedScan(); } finally { button.disabled = !AppState.webcamStream; }
+  });
+  document.getElementById('cameraSelect').addEventListener('change', startCameraStream);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopScanner(); });
 }
 
-async function startCameraStream(deviceId) {
-  const video = document.getElementById('webcamVideo');
-  if (!video) return;
+function stopScanner() {
+  AppState.webcamStream?.getTracks().forEach(track => track.stop());
+  AppState.webcamStream = null;
+  document.getElementById('webcamVideo').srcObject = null;
+  document.getElementById('cameraEmpty').hidden = false;
+  document.getElementById('btnTestScan').disabled = true;
+  document.getElementById('btnStopCamera').disabled = true;
+  document.getElementById('cameraStatusBadge').textContent = 'Camera off';
+}
 
-  if (AppState.webcamStream) {
-    AppState.webcamStream.getTracks().forEach(t => t.stop());
-  }
-
-  const constraints = {
-    video: {
-      deviceId: deviceId ? { exact: deviceId } : undefined,
-      width: { ideal: 1280 },
-      height: { ideal: 720 }
-    },
-    audio: false
-  };
-
+async function startCameraStream() {
+  stopScanner();
   try {
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const deviceId = document.getElementById('cameraSelect').value;
+    const stream = await navigator.mediaDevices.getUserMedia({video: deviceId ? {deviceId: {exact: deviceId}} : true, audio: false});
+    if (AppState.currentView !== 'scanner') { stream.getTracks().forEach(t => t.stop()); return; }
     AppState.webcamStream = stream;
+    const video = document.getElementById('webcamVideo');
     video.srcObject = stream;
-    video.play();
-  } catch (err) {
-    console.warn('Could not start real webcam, running simulation engine:', err);
-    startSimulatedScanner();
+    video.style.transform = AppState.isMirrored ? 'scaleX(-1)' : 'none';
+    await video.play();
+    document.getElementById('cameraEmpty').hidden = true;
+    document.getElementById('btnTestScan').disabled = false;
+    document.getElementById('btnStopCamera').disabled = false;
+    document.getElementById('cameraStatusBadge').textContent = 'Camera ready';
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const select = document.getElementById('cameraSelect');
+    select.replaceChildren(...devices.filter(d => d.kind === 'videoinput').map((d, i) => new Option(d.label || `Camera ${i + 1}`, d.deviceId)));
+    select.value = stream.getVideoTracks()[0].getSettings().deviceId || select.value;
+  } catch (error) {
+    showToast('Camera unavailable. Allow camera access or use Manual Check-In.', 'error');
   }
-}
-
-function startSimulatedScanner() {
-  const video = document.getElementById('webcamVideo');
-  if (video) {
-    video.poster = 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=800&auto=format&fit=crop&q=80';
-  }
-}
-
-/* AI Detection Tracking Loop & HUD Reticle Rendering */
-function startVisionTrackingLoop() {
-  const canvas = document.getElementById('detectionCanvas');
-  const targetBox = document.getElementById('faceTargetBox');
-  const targetLabel = document.getElementById('faceTargetLabel');
-  const fpsBadge = document.getElementById('fpsBadge');
-
-  let lastTime = performance.now();
-  let frameCount = 0;
-  let simulatedFaceX = 35;
-  let simulatedFaceY = 28;
-  let direction = 1;
-
-  function renderLoop(time) {
-    frameCount++;
-    if (time - lastTime >= 1000) {
-      if (fpsBadge) fpsBadge.textContent = `${frameCount} FPS`;
-      frameCount = 0;
-      lastTime = time;
-    }
-
-    // Dynamic HUD face tracker simulation
-    if (AppState.currentView === 'scanner') {
-      simulatedFaceX += 0.08 * direction;
-      if (simulatedFaceX > 45 || simulatedFaceX < 25) direction *= -1;
-
-      if (targetBox) {
-        targetBox.style.display = 'block';
-        targetBox.style.left = `${simulatedFaceX}%`;
-        targetBox.style.top = `${simulatedFaceY}%`;
-        targetBox.style.width = '30%';
-        targetBox.style.height = '42%';
-      }
-    }
-
-    requestAnimationFrame(renderLoop);
-  }
-
-  requestAnimationFrame(renderLoop);
 }
 
 /* Real Face Recognition & Automatic Attendance Logging */
@@ -484,6 +434,7 @@ async function triggerSimulatedScan() {
   }
 
   // Fallback if camera feed has no frame
+  showToast('No camera frame available. Start the camera before scanning.', 'error');
   if (AppState.persons.length === 0) {
     showToast('No enrolled staff available. Please enroll a staff member first.', 'error');
     return;
@@ -499,6 +450,7 @@ function updateRecognitionCard(record, confidence) {
   const statusTag = document.getElementById('recogStatus');
   const timeTag = document.getElementById('recogTime');
 
+  if (!record) return;
   if (avatar && record.snapshot) avatar.src = record.snapshot;
   if (name) name.textContent = record.displayName || record.name;
   if (role) role.textContent = `${record.role || 'Member'} • ${record.department || 'General'}`;
@@ -557,13 +509,12 @@ function speakGreeting(personName) {
    WEBSOCKET REAL-TIME DATA STREAM WITH POLLING FALLBACK
    ========================================================================== */
 
-let wsRetryCount = 0;
 let pollingInterval = null;
 
 function startPollingFallback() {
   if (pollingInterval) return;
   const badge = document.getElementById('engineStatusTxt');
-  if (badge) badge.textContent = 'ONLINE (Cloud Sync)';
+  if (badge) badge.textContent = 'Refreshes every 10s';
   
   // Poll every 10 seconds for live updates
   pollingInterval = setInterval(async () => {
@@ -571,77 +522,13 @@ function startPollingFallback() {
       if (AppState.currentView === 'logs' || AppState.currentView === 'scanner') {
         await loadAttendanceLogs();
       }
-      if (AppState.currentView === 'analytics') {
+      if (['analytics', 'dashboard', 'scanner', 'reports'].includes(AppState.currentView)) {
         await loadAnalytics();
       }
     } catch (e) {
       console.warn('Polling sync notice:', e);
     }
   }, 10000);
-}
-
-function initWebSocket() {
-  // If running on Vercel or cloud serverless, prioritize reliable HTTP polling
-  if (window.location.hostname.includes('vercel.app')) {
-    const badge = document.getElementById('engineStatusTxt');
-    if (badge) badge.textContent = 'ONLINE (Cloud Sync)';
-    startPollingFallback();
-    return;
-  }
-
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsUrl = `${protocol}//${window.location.host}/ws/live`;
-
-  try {
-    AppState.webSocket = new WebSocket(wsUrl);
-
-    AppState.webSocket.onopen = () => {
-      wsRetryCount = 0;
-      console.log('Live WebSocket connection established.');
-      const badge = document.getElementById('engineStatusTxt');
-      if (badge) badge.textContent = 'ONLINE (Live Sync)';
-      if (pollingInterval) {
-        clearInterval(pollingInterval);
-        pollingInterval = null;
-      }
-    };
-
-    AppState.webSocket.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        handleWebSocketEvent(msg);
-      } catch (e) {
-        console.error('WS Parse error:', e);
-      }
-    };
-
-    AppState.webSocket.onerror = () => {
-      startPollingFallback();
-    };
-
-    AppState.webSocket.onclose = () => {
-      wsRetryCount++;
-      startPollingFallback();
-      if (wsRetryCount < 3) {
-        setTimeout(initWebSocket, 5000);
-      }
-    };
-  } catch (e) {
-    console.warn('WebSocket unavailable, running on polling fallback:', e);
-    startPollingFallback();
-  }
-}
-
-function handleWebSocketEvent(msg) {
-  if (msg.type === 'NEW_ATTENDANCE') {
-    const record = msg.data;
-    loadAttendanceLogs();
-    loadAnalytics();
-    updateRecognitionCard(record, record.confidence);
-  } else if (msg.type === 'PERSON_REGISTERED' || msg.type === 'PERSON_DELETED') {
-    loadPersons();
-    loadAnalytics();
-  }
 }
 
 /* ==========================================================================
@@ -685,10 +572,7 @@ async function loadAttendanceLogs() {
 
     let url = `/api/attendance?limit=${AppState.tablePagination.pageSize}&offset=${(AppState.tablePagination.page - 1) * AppState.tablePagination.pageSize}`;
     if (search) url += `&search=${encodeURIComponent(search)}`;
-    if (dateFilter) {
-      const [y, m, d] = dateFilter.split('-');
-      url += `&date_filter=${d}/${m}/${y}`;
-    }
+    if (dateFilter) url += `&date_filter=${dateFilter}`;
     if (deptFilter !== 'All') url += `&department=${encodeURIComponent(deptFilter)}`;
     if (statusFilter !== 'All') url += `&status=${encodeURIComponent(statusFilter)}`;
 
@@ -702,7 +586,9 @@ async function loadAttendanceLogs() {
     if (badge) badge.textContent = data.total;
 
     renderAttendanceTable();
-    renderMiniLiveStream(data.records);
+    renderReportPreview();
+    document.getElementById('btnPrevPage').disabled = AppState.tablePagination.page <= 1;
+    document.getElementById('btnNextPage').disabled = AppState.tablePagination.page * AppState.tablePagination.pageSize >= data.total;
   } catch (err) {
     console.error('Error loading attendance:', err);
   }
@@ -714,6 +600,8 @@ async function loadAnalytics() {
     AppState.analytics = await res.json();
     renderAnalyticsStats();
     renderAnalyticsCharts();
+    renderDashboard();
+    renderMiniLiveStream(AppState.analytics.recentLogs || []);
   } catch (err) {
     console.error('Error loading analytics:', err);
   }
@@ -733,8 +621,8 @@ function renderDashboard() {
   setText('dashRate', `${summary.attendanceRate || 0}% attendance rate`);
   const recent = document.getElementById('dashboardRecent');
   if (!recent) return;
-  const records = AppState.attendanceLogs.slice(0, 5);
-  recent.innerHTML = records.length ? records.map(r => `<div class="dashboard-row"><div><strong>${r.displayName || r.name}</strong><span>${r.department || 'General'} · ${r.date}</span></div><div><strong>${r.time}</strong><span class="status-pill ${String(r.status || 'Present').toLowerCase().replace(' ', '')}">${r.status || 'Present'}</span></div></div>`).join('') : '<div class="empty-state">No attendance records yet today.</div>';
+  const records = (AppState.analytics?.recentLogs || []).slice(0, 5);
+  recent.innerHTML = records.length ? records.map(r => `<div class="dashboard-row"><div><strong>${escapeHtml(r.displayName || r.name)}</strong><span>${escapeHtml(r.department || 'General')} · ${escapeHtml(r.date)}</span></div><div><strong>${escapeHtml(r.time)}</strong><span class="status-pill ${escapeHtml(String(r.status || 'Present').toLowerCase().replace(' ', ''))}">${escapeHtml(r.status || 'Present')}</span></div></div>`).join('') : '<div class="empty-state">No attendance records yet today.</div>';
 }
 
 function renderReportPreview() {
@@ -742,8 +630,8 @@ function renderReportPreview() {
   const summary = document.getElementById('reportSummary');
   if (!preview) return;
   const records = AppState.attendanceLogs.slice(0, 8);
-  if (summary) summary.textContent = `${AppState.attendanceLogs.length} records ready to export.`;
-  preview.innerHTML = records.length ? records.map(r => `<div class="report-row"><span>${r.displayName || r.name}</span><span>${r.date} · ${r.time}</span><span class="status-pill ${String(r.status || 'Present').toLowerCase().replace(' ', '')}">${r.status || 'Present'}</span></div>`).join('') : '<div class="empty-state">No records are available for this report.</div>';
+  if (summary) summary.textContent = `Showing ${AppState.attendanceLogs.length} of ${AppState.tablePagination.total} filtered records. CSV exports the full history.`;
+  preview.innerHTML = records.length ? records.map(r => `<div class="report-row"><span>${escapeHtml(r.displayName || r.name)}</span><span>${escapeHtml(r.date)} · ${escapeHtml(r.time)}</span><span class="status-pill ${escapeHtml(String(r.status || 'Present').toLowerCase().replace(' ', ''))}">${escapeHtml(r.status || 'Present')}</span></div>`).join('') : '<div class="empty-state">No records are available for this report.</div>';
 }
 
 function renderMiniLiveStream(records) {
@@ -751,18 +639,18 @@ function renderMiniLiveStream(records) {
   const todayBadge = document.getElementById('todayPresentBadge');
   if (!container) return;
 
-  const todayStr = new Date().toLocaleDateString('en-GB');
+  const todayStr = localDate();
   const todayRecords = records.filter(r => r.date === todayStr);
 
   if (todayBadge) {
-    const unique = new Set(todayRecords.map(r => r.name)).size;
+    const unique = AppState.analytics?.summary?.presentToday ?? new Set(todayRecords.map(r => r.name)).size;
     todayBadge.textContent = `${unique} Present`;
   }
 
   if (todayRecords.length === 0) {
     container.innerHTML = `
       <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 0.88rem;">
-        No check-ins recorded yet today. Stand in front of camera or click "Simulate Face Match".
+        No check-ins recorded yet today. Start the camera and select Scan Face Now, or use Manual Check-In.
       </div>`;
     return;
   }
@@ -770,13 +658,13 @@ function renderMiniLiveStream(records) {
   container.innerHTML = todayRecords.slice(0, 8).map(r => `
     <div class="stream-item">
       <div class="stream-user">
-        <img class="stream-avatar" src="${r.snapshot || '/api/persons/photo/elonmusk.jpg'}" alt="${r.name}" onerror="this.src='https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'">
+        <img class="stream-avatar" src="${escapeHtml(r.snapshot || '/static/avatar.svg')}" alt="${escapeHtml(r.name)}" onerror="this.onerror=null;this.src='/static/avatar.svg'">
         <div>
-          <div class="stream-name">${r.displayName || r.name}</div>
-          <div class="stream-time">${r.time} • ${r.department}</div>
+          <div class="stream-name">${escapeHtml(r.displayName || r.name)}</div>
+          <div class="stream-time">${escapeHtml(r.time)} • ${escapeHtml(r.department)}</div>
         </div>
       </div>
-      <span class="status-pill ${r.status.toLowerCase().replace(' ', '')}">${r.status}</span>
+      <span class="status-pill ${escapeHtml(r.status.toLowerCase().replace(' ', ''))}">${escapeHtml(r.status)}</span>
     </div>
   `).join('');
 }
@@ -801,32 +689,32 @@ function renderAttendanceTable() {
     <tr>
       <td>
         <div class="user-cell">
-          <img class="table-avatar" src="${r.snapshot || '/api/persons/photo/elonmusk.jpg'}" alt="${r.name}" onerror="this.src='https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'">
+          <img class="table-avatar" src="${escapeHtml(r.snapshot || '/static/avatar.svg')}" alt="${escapeHtml(r.name)}" onerror="this.onerror=null;this.src='/static/avatar.svg'">
           <div>
-            <div class="user-title">${r.displayName || r.name}</div>
-            <div class="user-subtitle">${r.id || 'N/A'}</div>
+            <div class="user-title">${escapeHtml(r.displayName || r.name)}</div>
+            <div class="user-subtitle">${escapeHtml(r.id || 'N/A')}</div>
           </div>
         </div>
       </td>
       <td>
-        <div style="font-weight: 600;">${r.department || 'General'}</div>
-        <div class="user-subtitle">${r.role || 'Member'}</div>
+        <div style="font-weight: 600;">${escapeHtml(r.department || 'General')}</div>
+        <div class="user-subtitle">${escapeHtml(r.role || 'Member')}</div>
       </td>
-      <td class="timestamp-cell">${r.date}</td>
-      <td class="timestamp-cell">${r.time}</td>
+      <td class="timestamp-cell">${escapeHtml(r.date)}</td>
+      <td class="timestamp-cell">${escapeHtml(r.time)}</td>
       <td>
-        <span class="status-pill ${r.status.toLowerCase().replace(' ', '')}">${r.status}</span>
+        <span class="status-pill ${escapeHtml(r.status.toLowerCase().replace(' ', ''))}">${escapeHtml(r.status)}</span>
       </td>
       <td>
         <span style="font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; color: var(--accent-cyan);">
-          ${r.confidence ? r.confidence + '%' : '98.5%'}
+          ${escapeHtml(r.confidence != null ? r.confidence + '%' : '—')}
         </span>
       </td>
       <td style="font-size: 0.82rem; color: var(--text-secondary);">
-        ${r.method || 'AI Facial Recognition'}
+        ${escapeHtml(r.method || 'AI Facial Recognition')}
       </td>
       <td style="text-align: right;">
-        <button class="btn btn-secondary btn-sm" onclick="deleteRecord('${r.id}')" title="Delete record">
+        <button class="btn btn-secondary btn-sm" data-action="deleteRecord" data-value="${escapeHtml(r.id)}" title="Delete record">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-rose)" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
       </td>
@@ -854,28 +742,28 @@ function renderRosterGrid() {
 
   grid.innerHTML = AppState.persons.map(p => `
     <div class="roster-card">
-      <img class="roster-card-avatar" src="${p.image || '/api/persons/photo/elonmusk.jpg'}" alt="${p.name}" onerror="this.src='https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'">
-      <div class="roster-card-name">${p.displayName || p.name}</div>
-      <div class="roster-card-role">${p.role || 'Team Member'}</div>
-      <div class="roster-card-dept">${p.department || 'Engineering'}</div>
+      <img class="roster-card-avatar" src="${escapeHtml(p.image || '/static/avatar.svg')}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='/static/avatar.svg'">
+      <div class="roster-card-name">${escapeHtml(p.displayName || p.name)}</div>
+      <div class="roster-card-role">${escapeHtml(p.role || 'Team Member')}</div>
+      <div class="roster-card-dept">${escapeHtml(p.department || 'Engineering')}</div>
 
       <div class="roster-card-stats">
         <div class="roster-stat-item">
-          <span class="roster-stat-val">${p.totalAttendance || 0}</span>
+          <span class="roster-stat-val">${escapeHtml(p.totalAttendance || 0)}</span>
           <span class="roster-stat-lbl">Days Present</span>
         </div>
         <div class="roster-stat-item">
-          <span class="roster-stat-val" style="color: var(--accent-cyan); font-size: 0.85rem;">${p.lastSeen ? p.lastSeen.split(' ')[0] : 'Never'}</span>
+          <span class="roster-stat-val" style="color: var(--accent-cyan); font-size: 0.85rem;">${escapeHtml(p.lastSeen ? p.lastSeen.slice(0, 10) : 'Never')}</span>
           <span class="roster-stat-lbl">Last Active</span>
         </div>
       </div>
 
       <div class="roster-card-actions">
-        <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="markSingleAttendance('${p.name}')">
+        <button class="btn btn-secondary btn-sm" style="flex: 1;" data-action="markSingleAttendance" data-value="${escapeHtml(p.name)}">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
           Check In
         </button>
-        <button class="btn btn-danger btn-sm" onclick="deletePerson('${p.name}')" title="Delete person">
+        <button class="btn btn-danger btn-sm" data-action="deletePerson" data-value="${escapeHtml(p.name)}" title="Delete person">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
       </div>
@@ -950,9 +838,9 @@ function renderAnalyticsCharts() {
       <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--bg-tertiary); border-radius: var(--radius-md);">
         <div style="display: flex; align-items: center; gap: 10px;">
           <span style="width: 12px; height: 12px; border-radius: 50%; background: ${colors[i % colors.length]};"></span>
-          <span style="font-size: 0.88rem; font-weight: 600;">${d.department}</span>
+          <span style="font-size: 0.88rem; font-weight: 600;">${escapeHtml(d.department)}</span>
         </div>
-        <span style="font-family: var(--font-mono); font-weight: 700; color: var(--text-white);">${d.count} Staff</span>
+        <span style="font-family: var(--font-mono); font-weight: 700; color: var(--text-white);">${escapeHtml(d.count)} Staff</span>
       </div>
     `).join('');
 
@@ -978,8 +866,15 @@ function initModals() {
 
   if (enrollBtn && enrollModal) {
     enrollBtn.addEventListener('click', () => {
+      AppState.capturedEnrollPhotoBase64 = null;
+      document.getElementById('enrollName').value = '';
+      document.getElementById('enrollRole').value = '';
+      document.getElementById('enrollFileInput').value = '';
+      document.getElementById('enrollPhotoPreview').style.display = 'none';
+      document.getElementById('enrollVideo').style.display = 'block';
+      document.getElementById('captureBtnTxt').textContent = 'Capture Photo';
       enrollModal.classList.add('active-modal');
-      startEnrollCamera();
+      document.getElementById('btnTabUpload').click();
     });
   }
 
@@ -1024,6 +919,7 @@ function initModals() {
   if (captureBtn) {
     captureBtn.addEventListener('click', () => {
       if (enrollVideo && photoPreview) {
+        if (!enrollVideo.videoWidth) { showToast('Start the camera before capturing a photo.', 'error'); return; }
         if (photoPreview.style.display === 'none') {
           // Take snap
           const c = document.createElement('canvas');
@@ -1052,7 +948,9 @@ function initModals() {
   if (fileInput) {
     fileInput.addEventListener('change', (e) => {
       const file = e.target.files[0];
+      AppState.capturedEnrollPhotoBase64 = null;
       if (file) {
+        if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) { showToast('Choose an image smaller than 5 MB.', 'error'); fileInput.value = ''; return; }
         const reader = new FileReader();
         reader.onload = (event) => {
           AppState.capturedEnrollPhotoBase64 = event.target.result;
@@ -1114,7 +1012,7 @@ function initModals() {
       manualModal.classList.add('active-modal');
       const now = new Date();
       document.getElementById('manualTime').value = now.toTimeString().slice(0, 5);
-      document.getElementById('manualDate').value = now.toISOString().slice(0, 10);
+      document.getElementById('manualDate').value = localDate();
     });
   }
 
@@ -1128,7 +1026,7 @@ function initModals() {
   if (submitManual) {
     submitManual.addEventListener('click', async () => {
       const personName = document.getElementById('manualPersonSelect')?.value;
-      if (!personName) return;
+      if (!personName) { showToast('Enroll a person before recording attendance.', 'info'); return; }
 
       try {
         const res = await fetch('/api/attendance/mark', {
@@ -1156,40 +1054,32 @@ function initModals() {
     });
   }
 
-  // Export CSV Button
-  const exportBtn = document.getElementById('btnExportCSV');
-  if (exportBtn) {
-    exportBtn.addEventListener('click', () => {
-      window.open('/api/attendance/export?format=csv', '_blank');
-      showToast('Attendance report CSV download started', 'info');
-    });
-  }
-
-  const reportExportBtn = document.getElementById('btnExportReport');
-  if (reportExportBtn) reportExportBtn.addEventListener('click', () => {
-    window.open('/api/attendance/export?format=csv', '_blank');
-    showToast('Report download started', 'success');
-  });
+  document.getElementById('btnExportCSV').addEventListener('click', downloadAttendance);
+  document.getElementById('btnExportReport').addEventListener('click', downloadAttendance);
+  document.getElementById('btnPrevPage').addEventListener('click', () => { AppState.tablePagination.page--; loadAttendanceLogs(); });
+  document.getElementById('btnNextPage').addEventListener('click', () => { AppState.tablePagination.page++; loadAttendanceLogs(); });
 
   document.querySelectorAll('[data-view-jump]').forEach(button => button.addEventListener('click', () => {
     const target = button.getAttribute('data-view-jump');
     const nav = document.querySelector(`.nav-item[data-view="${target}"]`);
     nav?.click();
+    if (button.classList.contains('quick-action') && target === 'roster') document.getElementById('btnOpenEnrollModal').click();
   }));
 
   const dashboardNav = document.getElementById('navDashboard');
-  if (dashboardNav) dashboardNav.classList.add('active');
+
 
   // Save Settings Button
   const saveSettingsBtn = document.getElementById('btnSaveSettings');
   if (saveSettingsBtn) {
     saveSettingsBtn.addEventListener('click', async () => {
+      if (![...document.querySelectorAll('#viewSettings input')].every(input => input.reportValidity())) return;
       const payload = {
         organization_name: document.getElementById('settingOrgName')?.value || 'Aegis AI Enterprise',
         office_start_time: document.getElementById('settingStartTime')?.value || '09:00',
-        late_grace_minutes: parseInt(document.getElementById('settingGracePeriod')?.value || 15),
-        cooldown_seconds: parseInt(document.getElementById('settingCooldown')?.value || 300),
-        confidence_threshold: 0.55,
+        late_grace_minutes: Number(document.getElementById('settingGracePeriod').value),
+        cooldown_seconds: Number(document.getElementById('settingCooldown').value),
+        confidence_threshold: AppState.settings.confidence_threshold ?? 0.55,
         sound_effects_enabled: document.getElementById('settingAudioSound')?.checked ?? true,
         speech_announcement_enabled: document.getElementById('settingSpeechVoice')?.checked ?? true,
         theme_mode: AppState.theme
@@ -1216,10 +1106,10 @@ function initModals() {
   const deptInp = document.getElementById('logDeptFilter');
   const statusInp = document.getElementById('logStatusFilter');
 
-  if (searchInp) searchInp.addEventListener('input', debounce(loadAttendanceLogs, 300));
-  if (dateInp) dateInp.addEventListener('change', loadAttendanceLogs);
-  if (deptInp) deptInp.addEventListener('change', loadAttendanceLogs);
-  if (statusInp) statusInp.addEventListener('change', loadAttendanceLogs);
+  if (searchInp) searchInp.addEventListener('input', debounce(() => { AppState.tablePagination.page = 1; loadAttendanceLogs(); }, 300));
+  if (dateInp) dateInp.addEventListener('change', () => { AppState.tablePagination.page = 1; loadAttendanceLogs(); });
+  if (deptInp) deptInp.addEventListener('change', () => { AppState.tablePagination.page = 1; loadAttendanceLogs(); });
+  if (statusInp) statusInp.addEventListener('change', () => { AppState.tablePagination.page = 1; loadAttendanceLogs(); });
 }
 
 let enrollCameraStream = null;
@@ -1228,10 +1118,11 @@ async function startEnrollCamera() {
   if (!video) return;
   try {
     enrollCameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    if (!document.getElementById('modalEnroll').classList.contains('active-modal') || document.getElementById('enrollSnapArea').style.display === 'none') { stopEnrollCamera(); return; }
     video.srcObject = enrollCameraStream;
     video.play();
   } catch (err) {
-    console.warn('Enroll camera error:', err);
+    showToast('Camera unavailable. Use Upload Image File instead.', 'info');
   }
 }
 
@@ -1246,7 +1137,7 @@ function populateManualPersonSelect() {
   const select = document.getElementById('manualPersonSelect');
   if (!select) return;
   select.innerHTML = AppState.persons.map(p => `
-    <option value="${p.name}">${p.displayName || p.name} (${p.department || 'Staff'})</option>
+    <option value="${escapeHtml(p.name)}">${escapeHtml(p.displayName || p.name)} (${escapeHtml(p.department || 'Staff')})</option>
   `).join('');
 }
 
@@ -1262,8 +1153,8 @@ function populateSettingsForm() {
 
   if (org) org.value = s.organization_name || 'Aegis AI Enterprise';
   if (time) time.value = s.office_start_time || '09:00';
-  if (grace) grace.value = s.late_grace_minutes || 15;
-  if (cd) cd.value = s.cooldown_seconds || 300;
+  if (grace) grace.value = s.late_grace_minutes ?? 15;
+  if (cd) cd.value = s.cooldown_seconds ?? 300;
   if (audio) audio.checked = s.sound_effects_enabled ?? true;
   if (speech) speech.checked = s.speech_announcement_enabled ?? true;
 }
@@ -1339,7 +1230,7 @@ function showToast(message, type = 'info') {
 
   toast.innerHTML = `
     ${iconSvg}
-    <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-primary); flex: 1;">${message}</div>
+    <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-primary); flex: 1;">${escapeHtml(message)}</div>
   `;
 
   container.appendChild(toast);
@@ -1362,4 +1253,68 @@ function debounce(fn, delay) {
 
 function initChartEngines() {
   window.addEventListener('resize', debounce(renderAnalyticsCharts, 200));
+}
+
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+}
+
+function localDate() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+async function downloadAttendance(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/attendance/export?format=csv');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `attendance-${localDate()}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Attendance CSV downloaded.', 'success');
+  } catch (error) { /* The authenticated fetch wrapper displays the error. */ }
+  finally { button.disabled = false; }
+}
+
+function initAccessibility() {
+  document.addEventListener('click', event => {
+    const action = event.target.closest('[data-action]');
+    if (action && ['deleteRecord', 'deletePerson', 'markSingleAttendance'].includes(action.dataset.action)) window[action.dataset.action](action.dataset.value);
+  });
+  const modals = document.querySelectorAll('.modal-backdrop');
+  let previousFocus;
+  modals.forEach(modal => {
+    new MutationObserver(() => {
+      if (modal.classList.contains('active-modal')) {
+        previousFocus = document.activeElement;
+        modal.querySelector('input:not([type=file]), select, button')?.focus();
+        document.getElementById('appShell').inert = true;
+      } else {
+        document.getElementById('appShell').inert = false;
+        previousFocus?.focus();
+      }
+    }).observe(modal, {attributes: true, attributeFilter: ['class']});
+    modal.addEventListener('click', event => {
+      if (event.target === modal) modal.querySelector('.modal-header button').click();
+    });
+  });
+  document.addEventListener('keydown', event => {
+    const modal = document.querySelector('.active-modal');
+    if (event.key === 'Escape') {
+      if (modal) modal.querySelector('.modal-header button').click();
+      document.getElementById('appSidebar').classList.remove('mobile-open');
+      document.getElementById('btnMobileMenu').setAttribute('aria-expanded', 'false');
+    }
+    if (modal && event.key === 'Tab') {
+      const focusable = [...modal.querySelectorAll('button, input, select')].filter(el => !el.disabled && el.getClientRects().length);
+      const first = focusable[0], last = focusable.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  });
 }
